@@ -18,6 +18,7 @@ import com.example.data.network.GeminiApiClient
 import com.example.data.network.ModelOption
 import com.example.data.network.ModelProvider
 import com.example.data.network.OpenRouterApiClient
+import com.example.data.network.SrtFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,6 +64,7 @@ data class KelamUiState(
     val stagedAudioName: String? = null,
     val stagedAudioMime: String = "audio/wav",
     val stagedAudioSizeKb: Int = 0,
+    val stagedAudioDurationSec: Double? = null,
     val hasStagedAudio: Boolean = false,
     val isTranscribing: Boolean = false,
     val transcriptText: String = "",
@@ -474,22 +476,23 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     ExportHelper.readAudioUri(appContext, uri)
                 }
-            }.onSuccess { (bytes, mime, name) ->
-                if (bytes.size > 18 * 1024 * 1024) {
+            }.onSuccess { picked ->
+                if (picked.bytes.size > 18 * 1024 * 1024) {
                     _uiState.update {
                         it.copy(transcriptError = "Ukuran file audio melebihi batas 18 MB.")
                     }
                     return@onSuccess
                 }
-                stagedAudioBytes = bytes
+                stagedAudioBytes = picked.bytes
                 _uiState.update {
                     it.copy(
-                        stagedAudioName = name,
-                        stagedAudioMime = mime,
-                        stagedAudioSizeKb = (bytes.size / 1024).coerceAtLeast(1),
+                        stagedAudioName = picked.fileName,
+                        stagedAudioMime = picked.mimeType,
+                        stagedAudioSizeKb = (picked.bytes.size / 1024).coerceAtLeast(1),
+                        stagedAudioDurationSec = picked.durationSec,
                         hasStagedAudio = true,
                         transcriptError = null,
-                        snackbarMessage = "Audio siap ditranskripsi: $name"
+                        snackbarMessage = "Audio siap ditranskripsi: ${picked.fileName}"
                     )
                 }
             }.onFailure { err ->
@@ -526,11 +529,16 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                     return@onSuccess
                 }
                 stagedAudioBytes = wavBytes
+                val recordedDurSec = WavUtils.calculateDurationMs(
+                    pcmByteCount = (wavBytes.size - 44).coerceAtLeast(0),
+                    sampleRate = AudioRecorderHelper.SAMPLE_RATE
+                ) / 1000.0
                 _uiState.update {
                     it.copy(
                         stagedAudioName = "Rekaman_Mikrofon.wav",
                         stagedAudioMime = "audio/wav",
                         stagedAudioSizeKb = (wavBytes.size / 1024).coerceAtLeast(1),
+                        stagedAudioDurationSec = recordedDurSec,
                         hasStagedAudio = true,
                         transcriptError = null,
                         snackbarMessage = "Rekaman selesai dan siap ditranskripsi."
@@ -568,13 +576,15 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                         audioBytes = bytes,
                         mimeType = mimeType,
                         fileName = fileName,
-                        model = selectedModel
+                        model = selectedModel,
+                        totalAudioDurationSec = state.stagedAudioDurationSec
                     )
                     ModelProvider.GEMINI -> geminiClient.transcribeAudioIndonesian(
                         audioBytes = bytes,
                         mimeType = mimeType,
                         fileName = fileName,
-                        modelId = selectedModel.id
+                        modelId = selectedModel.id,
+                        totalAudioDurationSec = state.stagedAudioDurationSec
                     )
                 }
             }.onSuccess { result ->
@@ -593,7 +603,7 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                         transcriptText = result.fullText,
                         transcriptSrt = result.srtText,
                         transcriptEngineUsed = result.engineLabel,
-                        snackbarMessage = "Transkripsi bahasa Indonesia selesai."
+                        snackbarMessage = "SRT detail bahasa Indonesia selesai dibuat."
                     )
                 }
             }.onFailure { err ->
@@ -607,17 +617,23 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateTranscriptText(newText: String) {
-        _uiState.update { it.copy(transcriptText = newText) }
+    fun updateTranscriptSrt(newSrt: String) {
+        _uiState.update {
+            it.copy(
+                transcriptSrt = newSrt,
+                transcriptText = SrtFormatter.extractPlainTextFromSrt(newSrt)
+            )
+        }
     }
 
     fun sendTranscriptToTts() {
-        val text = _uiState.value.transcriptText.trim()
-        if (text.isNotEmpty()) {
+        val plain = SrtFormatter.extractPlainTextFromSrt(_uiState.value.transcriptSrt)
+            .ifEmpty { _uiState.value.transcriptText.trim() }
+        if (plain.isNotEmpty()) {
             _uiState.update {
                 it.copy(
-                    scriptText = text,
-                    snackbarMessage = "Teks transkrip dikirim ke Studio TTS."
+                    scriptText = plain,
+                    snackbarMessage = "Naskah dari SRT dikirim ke Studio TTS."
                 )
             }
         }

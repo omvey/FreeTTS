@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,12 +60,15 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.network.ModelProvider
+import com.example.data.network.SrtFormatter
 import com.example.ui.KelamViewModel
 import com.example.ui.components.ApiKeyStatusRow
 import com.example.ui.components.ModelSelectorCard
@@ -76,6 +78,7 @@ import com.example.ui.theme.DeepBronze
 import com.example.ui.theme.DeepCrimson
 import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MidnightSurface
 import com.example.ui.theme.MutedCrimson
 import com.example.ui.theme.ObsidianBg
@@ -117,20 +120,11 @@ fun TranscribeScreen(
         }
     }
 
-    val downloadTxtLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.exportTextToUri(uri, uiState.transcriptText, "Transkrip TXT")
-        }
-    }
-
     val downloadSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip")
     ) { uri ->
         if (uri != null) {
-            val content = uiState.transcriptSrt.ifBlank { uiState.transcriptText }
-            viewModel.exportTextToUri(uri, content, "Subtitle SRT")
+            viewModel.exportTextToUri(uri, uiState.transcriptSrt, "File SRT")
         }
     }
 
@@ -154,12 +148,12 @@ fun TranscribeScreen(
             // Header
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Transkrip Audio Indonesia",
+                    text = "Transkrip SRT Detail",
                     style = MaterialTheme.typography.headlineMedium,
                     color = IvoryText
                 )
                 Text(
-                    text = "Pilih provider dan model audio yang tersedia untuk transkripsi akurat, lalu unduh TXT atau SRT.",
+                    text = "Transkripsi utuh dari awal hingga akhir menjadi SRT detail (maksimal 5 kata per baris, durasi akurat).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateText
                 )
@@ -317,6 +311,10 @@ fun TranscribeScreen(
 
                     // Staged File Badge
                     AnimatedVisibility(visible = uiState.hasStagedAudio && !isRecording) {
+                        val durText = uiState.stagedAudioDurationSec?.let {
+                            " · Durasi ${formatMillis((it * 1000).toLong())}"
+                        }.orEmpty()
+
                         Surface(
                             color = MidnightSurface,
                             shape = RoundedCornerShape(12.dp),
@@ -343,7 +341,7 @@ fun TranscribeScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${uiState.stagedAudioSizeKb} KB · Siap ditranskripsi",
+                                        text = "${uiState.stagedAudioSizeKb} KB$durText · Siap dibuat SRT",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = SlateText
                                     )
@@ -446,12 +444,12 @@ fun TranscribeScreen(
                                 color = ObsidianBg
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Mentranskripsi Audio...")
+                            Text("Membuat SRT Detail...")
                         } else {
                             val ctaLabel = if (uiState.selectedTranscribeModel == null) {
                                 "Pilih Model Dahulu untuk Transkripsi"
                             } else {
-                                "Mulai Transkripsi Indonesia"
+                                "Buat SRT Detail (Maks. 5 Kata)"
                             }
                             Text(
                                 text = ctaLabel,
@@ -495,11 +493,9 @@ fun TranscribeScreen(
                 }
             }
 
-            // Transcript Output & Download Card
-            AnimatedVisibility(visible = uiState.transcriptText.isNotEmpty()) {
-                val wordCount = uiState.transcriptText.trim()
-                    .split(Regex("\\s+"))
-                    .count { it.isNotEmpty() }
+            // Detailed SRT Output & Download Card (SRT only)
+            AnimatedVisibility(visible = uiState.transcriptSrt.isNotEmpty()) {
+                val cueCount = SrtFormatter.countCues(uiState.transcriptSrt)
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -517,12 +513,12 @@ fun TranscribeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Hasil Transkripsi",
+                                    text = "Hasil SRT Detail (Maks. 5 Kata)",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = IvoryText
                                 )
                                 Text(
-                                    text = "${uiState.transcriptEngineUsed} · $wordCount kata",
+                                    text = "${uiState.transcriptEngineUsed} · $cueCount blok SRT",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = SoftAmber,
                                     maxLines = 1,
@@ -531,27 +527,33 @@ fun TranscribeScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(uiState.transcriptText))
-                                    viewModel.showMessage("Teks transkrip disalin.")
+                                    clipboard.setText(AnnotatedString(uiState.transcriptSrt))
+                                    viewModel.showMessage("SRT disalin ke papan klip.")
                                 },
                                 modifier = Modifier.testTag("copy_transcript_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = "Salin teks transkrip",
+                                    contentDescription = "Salin SRT",
                                     tint = BurnishedGold
                                 )
                             }
                         }
 
                         OutlinedTextField(
-                            value = uiState.transcriptText,
-                            onValueChange = viewModel::updateTranscriptText,
+                            value = uiState.transcriptSrt,
+                            onValueChange = viewModel::updateTranscriptSrt,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("transcript_output_field"),
-                            minLines = 5,
-                            maxLines = 12,
+                            minLines = 8,
+                            maxLines = 16,
+                            textStyle = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = IvoryText
+                            ),
                             shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = BurnishedGold,
@@ -563,53 +565,30 @@ fun TranscribeScreen(
                             )
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Button(
+                            onClick = {
+                                downloadSrtLauncher.launch("transkrip_${System.currentTimeMillis()}.srt")
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("download_srt_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BurnishedGold,
+                                contentColor = ObsidianBg
+                            )
                         ) {
-                            Button(
-                                onClick = {
-                                    downloadTxtLauncher.launch("transkrip_${System.currentTimeMillis()}.txt")
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("download_txt_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = BurnishedGold,
-                                    contentColor = ObsidianBg
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("TXT", fontWeight = FontWeight.Bold)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    downloadSrtLauncher.launch("subtitle_${System.currentTimeMillis()}.srt")
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("download_srt_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SoftAmber)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Subtitles,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("SRT")
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Download SRT",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
                         OutlinedButton(
@@ -632,7 +611,7 @@ fun TranscribeScreen(
                                 tint = BurnishedGold
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Suarakan dengan Narator Dark Psikologi")
+                            Text("Suarakan Naskah Ini di TTS")
                         }
                     }
                 }

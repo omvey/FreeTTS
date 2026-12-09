@@ -30,7 +30,7 @@ class GeminiApiClient {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
@@ -213,7 +213,8 @@ class GeminiApiClient {
         audioBytes: ByteArray,
         mimeType: String,
         fileName: String,
-        modelId: String
+        modelId: String,
+        totalAudioDurationSec: Double? = null
     ): TranscriptResult = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.geminiApiKey
         require(ApiKeyConfig.isGeminiConfigured) {
@@ -225,15 +226,22 @@ class GeminiApiClient {
 
         val base64Data = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
         val normalizedMime = normalizeAudioMime(mimeType, fileName)
+        val durationHint = totalAudioDurationSec?.let {
+            "Total durasi file audio adalah ${String.format("%.2f", it)} detik. Pastikan timestamp endSec akurat hingga akhir ucapan."
+        }.orEmpty()
 
         val instruction = """
-            Transkripsikan seluruh ucapan bahasa Indonesia dalam audio ini dengan akurasi setinggi mungkin.
-            Pertahankan kata asli yang diucapkan (verbatim), perbaiki ejaan sesuai KBBI/EYD bila wajar tanpa mengubah kata, dan berikan tanda baca yang rapi.
-            Kembalikan HANYA JSON valid dengan struktur:
+            Transkripsikan SELURUH ucapan bahasa Indonesia dalam audio ini secara penuh, lengkap, dan verbatim dari awal sampai akhir tanpa meringkas atau melewati satu kata pun.
+            Ini adalah satu naskah utuh yang harus ditulis semua dari awal hingga akhir menjadi segmen SRT yang sangat detail.
+            Aturan WAJIB:
+            1. Setiap segmen pada array "segments" MAKSIMAL 5 KATA (boleh 2 sampai 5 kata, DILARANG lebih dari 5 kata per segmen).
+            2. Berikan timestamp "startSec" dan "endSec" (dalam detik desimal, presisi 2 angka di belakang koma, contoh 1.45) yang AKURAT sesuai momen suara diucapkan.
+            3. $durationHint
+            4. Kembalikan HANYA JSON valid dengan format:
             {
-              "transcript": "teks transkripsi lengkap",
               "segments": [
-                {"startSec": 0.0, "endSec": 4.2, "text": "kalimat segmen pertama"}
+                {"startSec": 0.12, "endSec": 1.68, "text": "Jangan pernah menjelaskan dirimu"},
+                {"startSec": 1.72, "endSec": 3.10, "text": "kepada orang yang salah."}
               ]
             }
         """.trimIndent()
@@ -255,7 +263,8 @@ class GeminiApiClient {
                 }
             }
             putJsonObject("generationConfig") {
-                put("temperature", 0.1)
+                put("temperature", 0.05)
+                put("maxOutputTokens", 8192)
                 put("responseMimeType", "application/json")
             }
         }.toString()
@@ -284,7 +293,7 @@ class GeminiApiClient {
             ?.trim()
             ?: throw IllegalStateException("Model $safeModel tidak mengembalikan hasil transkripsi.")
 
-        parseTranscriptJsonPayload(rawText, "Gemini · $safeModel")
+        parseTranscriptJsonPayload(rawText, "Gemini · $safeModel", totalAudioDurationSec)
     }
 
     private fun normalizeAudioMime(mimeType: String, fileName: String): String {
@@ -303,7 +312,11 @@ class GeminiApiClient {
         }
     }
 
-    internal fun parseTranscriptJsonPayload(rawText: String, engineLabel: String): TranscriptResult {
+    internal fun parseTranscriptJsonPayload(
+        rawText: String,
+        engineLabel: String,
+        totalAudioDurationSec: Double?
+    ): TranscriptResult {
         val cleaned = rawText
             .removePrefix("```json")
             .removePrefix("```")
@@ -322,19 +335,30 @@ class GeminiApiClient {
                     text = segText
                 )
             } ?: emptyList()
+
             val finalText = transcript.ifEmpty {
                 segments.joinToString(" ") { it.text }
             }
+            val srt = SrtFormatter.buildDetailedMax5WordSrt(
+                segments = segments,
+                fallbackText = finalText,
+                totalAudioDurationSec = totalAudioDurationSec
+            )
             TranscriptResult(
-                fullText = finalText,
-                srtText = SrtFormatter.buildSrt(segments, finalText),
+                fullText = SrtFormatter.extractPlainTextFromSrt(srt).ifEmpty { finalText },
+                srtText = srt,
                 segments = segments,
                 engineLabel = engineLabel
             )
         } catch (_: Exception) {
+            val srt = SrtFormatter.buildDetailedMax5WordSrt(
+                segments = emptyList(),
+                fallbackText = cleaned,
+                totalAudioDurationSec = totalAudioDurationSec
+            )
             TranscriptResult(
-                fullText = cleaned,
-                srtText = SrtFormatter.buildSrt(emptyList(), cleaned),
+                fullText = SrtFormatter.extractPlainTextFromSrt(srt).ifEmpty { cleaned },
+                srtText = srt,
                 segments = emptyList(),
                 engineLabel = engineLabel
             )

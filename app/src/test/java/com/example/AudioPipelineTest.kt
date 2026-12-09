@@ -4,6 +4,8 @@ import com.example.audio.Mp3Encoder
 import com.example.audio.PcmSpeedProcessor
 import com.example.data.network.SrtFormatter
 import com.example.data.network.TranscriptSegment
+import com.example.data.network.WordTiming
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -48,16 +50,58 @@ class AudioPipelineTest {
     }
 
     @Test
-    fun `srt formatter outputs valid subtitle blocks`() {
-        val srt = SrtFormatter.buildSrt(
+    fun `srt formatter splits long segments into max 5 words preserving full script`() {
+        val longText = "Banyak orang berpikir bahwa kekuasaan selalu datang dari suara paling keras di dalam ruangan padahal sebenarnya keheningan yang terencana jauh lebih mematikan"
+        val srt = SrtFormatter.buildDetailedMax5WordSrt(
             segments = listOf(
-                TranscriptSegment(0.0, 2.5, "Keheningan adalah senjata."),
-                TranscriptSegment(2.5, 5.2, "Amati reaksi mereka.")
+                TranscriptSegment(0.0, 12.0, longText)
             ),
-            fallbackText = ""
+            totalAudioDurationSec = 12.0
         )
-        assertTrue(srt.contains("00:00:00,000 --> 00:00:02,500"))
-        assertTrue(srt.contains("00:00:02,500 --> 00:00:05,200"))
+
+        val blocks = srt.split("\n\n").filter { it.isNotBlank() }
+        assertTrue("Long script should split into multiple cues", blocks.size >= 5)
+
+        blocks.forEach { block ->
+            val lines = block.lines()
+            assertEquals("Each SRT block must have 3 lines", 3, lines.size)
+            assertTrue("Timestamp line must contain -->", lines[1].contains("-->"))
+            val wordCount = lines[2].trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.size
+            assertTrue("Each cue must have <= 5 words, got $wordCount: '${lines[2]}'", wordCount in 1..5)
+        }
+
+        val reconstructed = SrtFormatter.extractPlainTextFromSrt(srt)
+        assertEquals(longText, reconstructed)
+        assertTrue("SRT must start at 00:00:00,000", srt.contains("00:00:00,000 -->"))
+        assertTrue("SRT must end accurately at 00:00:12,000", srt.contains("--> 00:00:12,000"))
+    }
+
+    @Test
+    fun `srt formatter groups word timings into accurate max 5 word cues`() {
+        val words = listOf(
+            WordTiming(0.10, 0.45, "Jangan"),
+            WordTiming(0.46, 0.80, "pernah"),
+            WordTiming(0.81, 1.25, "tunjukkan"),
+            WordTiming(1.26, 1.70, "kelemahan"),
+            WordTiming(1.71, 2.15, "aslimu"),
+            WordTiming(2.40, 2.85, "di"),
+            WordTiming(2.86, 3.30, "depan"),
+            WordTiming(3.31, 3.85, "lawan.")
+        )
+
+        val srt = SrtFormatter.buildDetailedMax5WordSrt(
+            segments = emptyList(),
+            words = words,
+            totalAudioDurationSec = 4.0
+        )
+
+        assertEquals(2, SrtFormatter.countCues(srt))
+        assertTrue(srt.contains("00:00:00,100 --> 00:00:02,150\nJangan pernah tunjukkan kelemahan aslimu"))
+        assertTrue(srt.contains("00:00:02,400 --> 00:00:03,850\ndi depan lawan."))
+        assertEquals(
+            "Jangan pernah tunjukkan kelemahan aslimu di depan lawan.",
+            SrtFormatter.extractPlainTextFromSrt(srt)
+        )
     }
 
     private fun createTempDirCompat(prefix: String): File {

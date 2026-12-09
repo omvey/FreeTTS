@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.HistoryEntity
+import com.example.data.network.SrtFormatter
 import com.example.ui.HistoryFilter
 import com.example.ui.KelamViewModel
 import com.example.ui.components.formatMillis
@@ -98,12 +99,12 @@ fun HistoryScreen(
         pendingExportMp3Path = null
     }
 
-    val txtExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
+    val srtExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
     ) { uri ->
         val content = pendingExportText
         if (uri != null && content != null) {
-            viewModel.exportTextToUri(uri, content, "Transkrip TXT")
+            viewModel.exportTextToUri(uri, content, "File SRT")
         }
         pendingExportText = null
     }
@@ -219,16 +220,30 @@ fun HistoryScreen(
                                     mp3ExportLauncher.launch("kelamsuara_${item.id}.mp3")
                                 }
                             },
-                            onDownloadTxt = {
-                                pendingExportText = item.contentText
-                                txtExportLauncher.launch("transkrip_${item.id}.txt")
+                            onDownloadSrt = {
+                                pendingExportText = item.srtContent?.takeIf { it.isNotBlank() } ?: item.contentText
+                                srtExportLauncher.launch("transkrip_${item.id}.srt")
                             },
                             onCopy = {
-                                clipboard.setText(AnnotatedString(item.contentText))
-                                viewModel.showMessage("Teks disalin ke papan klip.")
+                                val textToCopy = if (item.type == "TRANSCRIPT") {
+                                    item.srtContent?.takeIf { it.isNotBlank() } ?: item.contentText
+                                } else {
+                                    item.contentText
+                                }
+                                clipboard.setText(AnnotatedString(textToCopy))
+                                viewModel.showMessage(
+                                    if (item.type == "TRANSCRIPT") "SRT disalin ke papan klip." else "Teks disalin ke papan klip."
+                                )
                             },
                             onReuseInTts = {
-                                onReuseInTts(item.contentText)
+                                val plain = if (item.type == "TRANSCRIPT") {
+                                    item.contentText.ifBlank {
+                                        SrtFormatter.extractPlainTextFromSrt(item.srtContent.orEmpty())
+                                    }
+                                } else {
+                                    item.contentText
+                                }
+                                onReuseInTts(plain)
                             },
                             onDelete = { viewModel.deleteHistoryItem(item) }
                         )
@@ -245,7 +260,7 @@ private fun HistoryItemCard(
     isPlaying: Boolean,
     onPlayToggle: () -> Unit,
     onExportMp3: () -> Unit,
-    onDownloadTxt: () -> Unit,
+    onDownloadSrt: () -> Unit,
     onCopy: () -> Unit,
     onReuseInTts: () -> Unit,
     onDelete: () -> Unit
@@ -374,7 +389,7 @@ private fun HistoryItemCard(
                     }
                 } else {
                     Surface(
-                        onClick = onDownloadTxt,
+                        onClick = onDownloadSrt,
                         color = BurnishedGold,
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -384,13 +399,13 @@ private fun HistoryItemCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Download,
-                                contentDescription = "Unduh TXT",
+                                contentDescription = "Unduh SRT",
                                 tint = ObsidianBg,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "TXT",
+                                text = "SRT",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = ObsidianBg
                             )

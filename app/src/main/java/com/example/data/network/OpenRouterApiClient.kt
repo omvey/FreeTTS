@@ -24,7 +24,7 @@ class OpenRouterApiClient {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
@@ -176,7 +176,8 @@ class OpenRouterApiClient {
         audioBytes: ByteArray,
         mimeType: String,
         fileName: String,
-        model: ModelOption
+        model: ModelOption,
+        totalAudioDurationSec: Double? = null
     ): TranscriptResult = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.openRouterApiKey
         require(ApiKeyConfig.isOpenRouterConfigured) {
@@ -187,18 +188,26 @@ class OpenRouterApiClient {
 
         when (model.endpointKind) {
             ModelEndpointKind.OPENROUTER_STT -> {
-                val multipartAttempt = runCatching {
-                    callSttMultipart(apiKey, audioBytes, format, model.id)
+                // First try multipart with verbose_json + word timestamps for highest timing accuracy
+                val verboseAttempt = runCatching {
+                    callSttMultipart(apiKey, audioBytes, format, model.id, requestVerboseTimestamps = true, totalAudioDurationSec = totalAudioDurationSec)
                 }
-                if (multipartAttempt.isSuccess) {
-                    return@withContext multipartAttempt.getOrThrow()
+                if (verboseAttempt.isSuccess) {
+                    return@withContext verboseAttempt.getOrThrow()
+                }
+                // Fallback to standard multipart without verbose params if provider rejects them
+                val plainMultipartAttempt = runCatching {
+                    callSttMultipart(apiKey, audioBytes, format, model.id, requestVerboseTimestamps = false, totalAudioDurationSec = totalAudioDurationSec)
+                }
+                if (plainMultipartAttempt.isSuccess) {
+                    return@withContext plainMultipartAttempt.getOrThrow()
                 }
                 val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
-                callSttJson(apiKey, base64Audio, format, model.id)
+                callSttJson(apiKey, base64Audio, format, model.id, totalAudioDurationSec)
             }
             else -> {
                 val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
-                callMultimodalChatTranscription(apiKey, base64Audio, format, model.id)
+                callMultimodalChatTranscription(apiKey, base64Audio, format, model.id, totalAudioDurationSec)
             }
         }
     }
@@ -207,7 +216,9 @@ class OpenRouterApiClient {
         apiKey: String,
         audioBytes: ByteArray,
         format: String,
-        modelId: String
+        modelId: String,
+        requestVerboseTimestamps: Boolean,
+        totalAudioDurationSec: Double?
     ): TranscriptResult {
         val partMediaType = when (format) {
             "wav" -> "audio/wav"
@@ -219,10 +230,18 @@ class OpenRouterApiClient {
             else -> "audio/mpeg"
         }.toMediaType()
 
-        val multipartBody = MultipartBody.Builder()
+        val builder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("model", modelId)
             .addFormDataPart("language", "id")
+
+        if (requestVerboseTimestamps) {
+            builder.addFormDataPart("response_format", "verbose_json")
+            builder.addFormDataPart("timestamp_granularities[]", "word")
+            builder.addFormDataPart("timestamp_granularities[]", "segment")
+        }
+
+        val multipartBody = builder
             .addFormDataPart(
                 "file",
                 "audio.$format",
@@ -244,14 +263,15 @@ class OpenRouterApiClient {
             throw IllegalStateException(parseOpenRouterError(response.code, responseBody))
         }
 
-        return parseSttResponse(responseBody, modelId)
+        return parseSttResponse(responseBody, modelId, totalAudioDurationSec)
     }
 
     private fun callSttJson(
         apiKey: String,
         base64Audio: String,
         format: String,
-        modelId: String
+        modelId: String,
+        totalAudioDurationSec: Double?
     ): TranscriptResult {
         val bodyJson = buildJsonObject {
             put("model", modelId)
@@ -276,15 +296,24 @@ class OpenRouterApiClient {
             throw IllegalStateException(parseOpenRouterError(response.code, responseBody))
         }
 
-        return parseSttResponse(responseBody, modelId)
+        return parseSttResponse(responseBody, modelId, totalAudioDurationSec)
     }
 
-    private fun parseSttResponse(responseBody: String, modelId: String): TranscriptResult {
+    private fun parseSttResponse(
+        responseBody: String,
+        modelId: String,
+        totalAudioDurationSec: Double?
+    ): TranscriptResult {
         val trimmed = responseBody.trim()
         if (!trimmed.startsWith("{")) {
+            val srt = SrtFormatter.buildDetailedMax5WordSrt(
+                segments = emptyList(),
+                fallbackText = trimmed,
+                totalAudioDurationSec = totalAudioDurationSec
+            )
             return TranscriptResult(
-                fullText = trimmed,
-                srtText = SrtFormatter.buildSrt(emptyList(), trimmed),
+                fullText = SrtFormatter.extractPlainTextFromSrt(srt).ifEmpty { trimmed },
+                srtText = srt,
                 segments = emptyList(),
                 engineLabel = "OpenRouter · $modelId"
             )
@@ -292,6 +321,16 @@ class OpenRouterApiClient {
 
         val root = json.parseToJsonElement(trimmed).jsonObject
         val text = root["text"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val words = root["words"]?.jsonArray?.mapNotNull { el ->
+            val obj = el.jsonObject
+            val w = obj["word"]?.jsonPrimitive?.content?.trim().orEmpty()
+            if (w.isEmpty()) null else WordTiming(
+                startSec = obj["start"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                endSec = obj["end"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                word = w
+            )
+        } ?: emptyList()
+
         val segments = root["segments"]?.jsonArray?.mapNotNull { el ->
             val obj = el.jsonObject
             val segText = obj["text"]?.jsonPrimitive?.content?.trim().orEmpty()
@@ -302,14 +341,24 @@ class OpenRouterApiClient {
             )
         } ?: emptyList()
 
-        val finalText = text.ifEmpty { segments.joinToString(" ") { it.text } }
+        val finalText = text.ifEmpty {
+            if (words.isNotEmpty()) words.joinToString(" ") { it.word }
+            else segments.joinToString(" ") { it.text }
+        }
         if (finalText.isEmpty()) {
             throw IllegalStateException("Model $modelId tidak mengembalikan teks transkrip.")
         }
 
+        val srt = SrtFormatter.buildDetailedMax5WordSrt(
+            segments = segments,
+            words = words,
+            fallbackText = finalText,
+            totalAudioDurationSec = totalAudioDurationSec
+        )
+
         return TranscriptResult(
-            fullText = finalText,
-            srtText = SrtFormatter.buildSrt(segments, finalText),
+            fullText = SrtFormatter.extractPlainTextFromSrt(srt).ifEmpty { finalText },
+            srtText = srt,
             segments = segments,
             engineLabel = "OpenRouter · $modelId"
         )
@@ -319,23 +368,33 @@ class OpenRouterApiClient {
         apiKey: String,
         base64Audio: String,
         format: String,
-        modelId: String
+        modelId: String,
+        totalAudioDurationSec: Double?
     ): TranscriptResult {
+        val durationHint = totalAudioDurationSec?.let {
+            "Total durasi audio adalah ${String.format("%.2f", it)} detik. Pastikan timestamp endSec akurat hingga akhir audio."
+        }.orEmpty()
+
         val prompt = """
-            Transkripsikan audio bahasa Indonesia ini secara akurat dan verbatim.
-            Berikan tanda baca yang rapi dan alami sesuai intonasi pembicara.
-            Kembalikan HANYA JSON valid tanpa markdown dengan format:
+            Transkripsikan SELURUH ucapan bahasa Indonesia dalam audio ini secara penuh, lengkap, dan verbatim dari awal sampai akhir tanpa meringkas atau melewati satu kata pun.
+            Ini adalah satu naskah utuh yang harus ditulis semua dari awal hingga akhir menjadi segmen SRT yang sangat detail.
+            Aturan WAJIB:
+            1. Setiap segmen pada array "segments" MAKSIMAL 5 KATA (2 sampai 5 kata per segmen, DILARANG lebih dari 5 kata).
+            2. Berikan timestamp "startSec" dan "endSec" (detik desimal, presisi 2 angka di belakang koma) yang AKURAT sesuai waktu pengucapan.
+            3. $durationHint
+            4. Kembalikan HANYA JSON valid tanpa markdown dengan format:
             {
-              "transcript": "seluruh teks hasil transkripsi",
               "segments": [
-                {"startSec": 0.0, "endSec": 3.5, "text": "kalimat segmen"}
+                {"startSec": 0.10, "endSec": 1.65, "text": "Jangan pernah menjelaskan dirimu"},
+                {"startSec": 1.70, "endSec": 3.05, "text": "kepada orang yang salah."}
               ]
             }
         """.trimIndent()
 
         val bodyJson = buildJsonObject {
             put("model", modelId)
-            put("temperature", 0.1)
+            put("temperature", 0.05)
+            put("max_tokens", 8192)
             putJsonArray("messages") {
                 addJsonObject {
                     put("role", "user")
@@ -379,7 +438,7 @@ class OpenRouterApiClient {
             ?.trim()
             ?: throw IllegalStateException("Model $modelId tidak mengembalikan hasil transkripsi.")
 
-        return parseOpenRouterTranscriptJson(content, modelId)
+        return parseOpenRouterTranscriptJson(content, modelId, totalAudioDurationSec)
     }
 
     suspend fun polishDarkPsychologyScript(
@@ -449,7 +508,11 @@ class OpenRouterApiClient {
         polished
     }
 
-    private fun parseOpenRouterTranscriptJson(raw: String, modelId: String): TranscriptResult {
+    private fun parseOpenRouterTranscriptJson(
+        raw: String,
+        modelId: String,
+        totalAudioDurationSec: Double?
+    ): TranscriptResult {
         val cleaned = raw
             .removePrefix("```json")
             .removePrefix("```")
@@ -470,16 +533,26 @@ class OpenRouterApiClient {
             } ?: emptyList()
 
             val finalText = transcript.ifEmpty { segments.joinToString(" ") { it.text } }
+            val srt = SrtFormatter.buildDetailedMax5WordSrt(
+                segments = segments,
+                fallbackText = finalText,
+                totalAudioDurationSec = totalAudioDurationSec
+            )
             TranscriptResult(
-                fullText = finalText,
-                srtText = SrtFormatter.buildSrt(segments, finalText),
+                fullText = SrtFormatter.extractPlainTextFromSrt(srt).ifEmpty { finalText },
+                srtText = srt,
                 segments = segments,
                 engineLabel = "OpenRouter · $modelId"
             )
         } catch (_: Exception) {
+            val srt = SrtFormatter.buildDetailedMax5WordSrt(
+                segments = emptyList(),
+                fallbackText = cleaned,
+                totalAudioDurationSec = totalAudioDurationSec
+            )
             TranscriptResult(
-                fullText = cleaned,
-                srtText = SrtFormatter.buildSrt(emptyList(), cleaned),
+                fullText = SrtFormatter.extractPlainTextFromSrt(srt).ifEmpty { cleaned },
+                srtText = srt,
                 segments = emptyList(),
                 engineLabel = "OpenRouter · $modelId"
             )

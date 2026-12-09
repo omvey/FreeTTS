@@ -2,9 +2,17 @@ package com.example.audio
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
+
+data class PickedAudioData(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val fileName: String,
+    val durationSec: Double?
+)
 
 object ExportHelper {
 
@@ -42,7 +50,7 @@ object ExportHelper {
         context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
-    fun readAudioUri(context: Context, uri: Uri): Triple<ByteArray, String, String> {
+    fun readAudioUri(context: Context, uri: Uri): PickedAudioData {
         val resolver = context.contentResolver
         val mimeType = resolver.getType(uri) ?: "audio/mpeg"
         var fileName = "audio_terpilih"
@@ -54,6 +62,23 @@ object ExportHelper {
         }
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
             ?: error("Gagal membaca file audio yang dipilih.")
-        return Triple(bytes, mimeType, fileName)
+
+        val durationSec = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val durMsStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                durMsStr?.toLongOrNull()?.let { it / 1000.0 }
+            } finally {
+                retriever.release()
+            }
+        }.getOrNull()
+
+        return PickedAudioData(
+            bytes = bytes,
+            mimeType = mimeType,
+            fileName = fileName,
+            durationSec = durationSec
+        )
     }
 }
