@@ -412,14 +412,22 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val ttsResult = geminiClient.synthesizeDarkPsychologyTts(text, model.id, speed)
                 withContext(Dispatchers.Default) {
-                    val stretchedPcm = PcmSpeedProcessor.adjustSpeed(
+                    val cleanedPcm = PcmSpeedProcessor.cleanTtsPcmTail(
                         pcmBytes = ttsResult.pcmBytes,
+                        sampleRate = ttsResult.sampleRate
+                    )
+                    val stretchedPcm = PcmSpeedProcessor.adjustSpeed(
+                        pcmBytes = cleanedPcm,
                         sampleRate = ttsResult.sampleRate,
                         speed = speed
                     )
-                    val bars = PcmSpeedProcessor.computeWaveformBars(stretchedPcm, barCount = 42)
+                    val finalPcm = PcmSpeedProcessor.finalizePcmForMp3(
+                        pcmBytes = stretchedPcm,
+                        sampleRate = ttsResult.sampleRate
+                    )
+                    val bars = PcmSpeedProcessor.computeWaveformBars(finalPcm, barCount = 42)
                     val durationMs = WavUtils.calculateDurationMs(
-                        pcmByteCount = stretchedPcm.size,
+                        pcmByteCount = finalPcm.size,
                         sampleRate = ttsResult.sampleRate
                     )
 
@@ -428,7 +436,7 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                     val mp3File = File(audioDir, fileName)
 
                     Mp3Encoder.encodePcmToMp3(
-                        pcmBytes = stretchedPcm,
+                        pcmBytes = finalPcm,
                         sampleRate = ttsResult.sampleRate,
                         outputMp3File = mp3File,
                         tempDir = appContext.cacheDir

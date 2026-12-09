@@ -38,10 +38,12 @@ object Mp3Encoder {
             val pcmChunkSize = encoder.pcmBufferSize.coerceAtLeast(4096)
             val mp3Buffer = ByteArray(encoder.getMP3BufferSize().coerceAtLeast(pcmChunkSize * 2 + 7200))
 
+            val safeByteLength = pcmBytes.size and -2
             FileOutputStream(outputMp3File).use { fos ->
                 var offset = 0
-                while (offset < pcmBytes.size) {
-                    val bytesToEncode = minOf(pcmChunkSize, pcmBytes.size - offset)
+                while (offset < safeByteLength) {
+                    val bytesToEncode = minOf(pcmChunkSize, safeByteLength - offset) and -2
+                    if (bytesToEncode <= 0) break
                     val encoded = encoder.encodeBuffer(pcmBytes, offset, bytesToEncode, mp3Buffer)
                     if (encoded > 0) {
                         fos.write(mp3Buffer, 0, encoded)

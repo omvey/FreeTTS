@@ -124,19 +124,14 @@ class GeminiApiClient {
         require(cleanText.isNotEmpty()) { "Teks tidak boleh kosong." }
 
         val paceDetail = when {
-            speed <= 0.80f -> "Adapt pacing to deliberate slow tempo while keeping tight dry articulation."
-            speed < 0.95f -> "Adapt pacing slightly unhurried while preserving analytical control."
-            speed <= 1.08f -> "Steady medium-fast pacing with confident downward inflections."
-            else -> "Brisk, crisp medium-fast pacing with sharp analytical emphasis."
+            speed <= 0.80f -> "deliberate slow pacing"
+            speed < 0.95f -> "measured unhurried pacing"
+            speed <= 1.08f -> "steady medium-fast pacing"
+            else -> "brisk crisp pacing"
         }
 
-        val prompt = """
-            Voice Design & Delivery Direction:
-            A calm, deep, and authoritative Indonesian male voice in his early 30s. Close-mic studio recording, dry acoustics, crisp articulation, slightly mysterious and analytical tone. $paceDetail Subtle micro-pauses before key words, zero theatrical exaggeration.
-            Read ONLY the exact Indonesian script below verbatim without adding any intro, outro, or commentary:
-
-            $cleanText
-        """.trimIndent()
+        val prompt =
+            "Read aloud in a calm, deep, authoritative early-30s Indonesian male close-mic dry studio voice, crisp articulation, slightly mysterious analytical tone, $paceDetail, confident downward inflections, subtle micro-pauses before key words, zero theatrical exaggeration: $cleanText"
 
         val bodyJson = buildJsonObject {
             putJsonArray("contents") {
@@ -199,14 +194,50 @@ class GeminiApiClient {
         val encoded = base64Audio
             ?: throw IllegalStateException("Data audio tidak ditemukan pada respons model $safeModel.")
 
-        val pcmBytes = Base64.decode(encoded, Base64.DEFAULT)
+        val decodedBytes = Base64.decode(encoded, Base64.DEFAULT)
+        val (pcmBytes, wavSampleRate) = extractRawPcm(decodedBytes)
         val rateMatch = Regex("rate=(\\d+)").find(mimeType)
-        val sampleRate = rateMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
+        val sampleRate = wavSampleRate ?: rateMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
 
         TtsAudioResult(
             pcmBytes = pcmBytes,
             sampleRate = sampleRate
         )
+    }
+
+    private fun extractRawPcm(rawBytes: ByteArray): Pair<ByteArray, Int?> {
+        if (rawBytes.size >= 44 &&
+            rawBytes[0] == 'R'.code.toByte() &&
+            rawBytes[1] == 'I'.code.toByte() &&
+            rawBytes[2] == 'F'.code.toByte() &&
+            rawBytes[3] == 'F'.code.toByte()
+        ) {
+            var sampleRate: Int? = null
+            var offset = 12
+            while (offset + 8 <= rawBytes.size) {
+                val chunkId = String(rawBytes, offset, 4, Charsets.US_ASCII)
+                val chunkSize = (rawBytes[offset + 4].toInt() and 0xFF) or
+                    ((rawBytes[offset + 5].toInt() and 0xFF) shl 8) or
+                    ((rawBytes[offset + 6].toInt() and 0xFF) shl 16) or
+                    ((rawBytes[offset + 7].toInt() and 0xFF) shl 24)
+                val dataOffset = offset + 8
+                if (chunkId == "fmt " && dataOffset + 8 <= rawBytes.size) {
+                    sampleRate = (rawBytes[dataOffset + 4].toInt() and 0xFF) or
+                        ((rawBytes[dataOffset + 5].toInt() and 0xFF) shl 8) or
+                        ((rawBytes[dataOffset + 6].toInt() and 0xFF) shl 16) or
+                        ((rawBytes[dataOffset + 7].toInt() and 0xFF) shl 24)
+                } else if (chunkId == "data" && chunkSize > 0) {
+                    val end = minOf(rawBytes.size, dataOffset + chunkSize)
+                    val evenLen = (end - dataOffset) and -2
+                    return rawBytes.copyOfRange(dataOffset, dataOffset + evenLen) to sampleRate
+                }
+                if (chunkSize <= 0) break
+                offset = dataOffset + chunkSize + (chunkSize and 1)
+            }
+        }
+        val evenLen = rawBytes.size and -2
+        val aligned = if (evenLen == rawBytes.size) rawBytes else rawBytes.copyOf(evenLen)
+        return aligned to null
     }
 
     suspend fun transcribeAudioIndonesian(

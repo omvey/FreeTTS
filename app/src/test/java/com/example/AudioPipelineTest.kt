@@ -104,6 +104,37 @@ class AudioPipelineTest {
         )
     }
 
+    @Test
+    fun `pcm tail cleaner strips trailing eos crackle burst before mp3 export`() {
+        val sampleRate = 24000
+        val speechSamples = sampleRate * 2 // 2s clean speech tone
+        val silenceGapSamples = (sampleRate * 0.35).toInt() // 350ms quiet room tone
+        val crackleSamples = (sampleRate * 0.18).toInt() // 180ms full-scale EOS static
+        val totalSamples = speechSamples + silenceGapSamples + crackleSamples
+
+        val buf = ByteBuffer.allocate(totalSamples * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until totalSamples) {
+            val s: Short = when {
+                i < speechSamples -> (sin(2.0 * PI * 180.0 * i / sampleRate) * 14000.0).toInt().toShort()
+                i < speechSamples + silenceGapSamples -> ((i % 7) - 3).toShort()
+                else -> if (i % 2 == 0) 32000 else -31500
+            }
+            buf.putShort(s)
+        }
+
+        val cleaned = PcmSpeedProcessor.cleanTtsPcmTail(buf.array(), sampleRate)
+        val finalized = PcmSpeedProcessor.finalizePcmForMp3(cleaned, sampleRate)
+
+        val outCount = finalized.size / 2
+        assertTrue("Cleaned audio must be shorter than burst-corrupted input", outCount < totalSamples - crackleSamples)
+        assertTrue("Cleaned audio must keep the 2s speech intact", outCount >= speechSamples)
+
+        val outShorts = ShortArray(outCount)
+        ByteBuffer.wrap(finalized).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(outShorts)
+        val tailMax = outShorts.takeLast(sampleRate / 10).maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("Trailing 100ms must have zero crackle spike, got peak=$tailMax", tailMax < 50)
+    }
+
     private fun createTempDirCompat(prefix: String): File {
         return java.nio.file.Files.createTempDirectory(prefix).toFile()
     }

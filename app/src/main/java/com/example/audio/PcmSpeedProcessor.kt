@@ -135,4 +135,164 @@ object PcmSpeedProcessor {
 
         return rawPeaks.map { (it / maxPeak).coerceIn(0.10f, 1.0f) }
     }
+
+    private data class FrameStats(
+        val startSample: Int,
+        val endSample: Int,
+        val peak: Int,
+        val rms: Double,
+        val avgDiff: Double,
+        val zcr: Double
+    )
+
+    /**
+     * Removes trailing neural-TTS end-of-sequence static/crackle ("kresek") bursts and excess
+     * dead air, while preserving natural speech tail and applying micro fades.
+     */
+    fun cleanTtsPcmTail(pcmBytes: ByteArray, sampleRate: Int): ByteArray {
+        val alignedLen = pcmBytes.size and -2
+        if (alignedLen < 64) return pcmBytes
+
+        val numSamples = alignedLen / 2
+        val samples = ShortArray(numSamples)
+        ByteBuffer.wrap(pcmBytes, 0, alignedLen).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+
+        var cutSampleCount = numSamples
+
+        if (numSamples > sampleRate / 2) {
+            val frameLen = (sampleRate / 100).coerceAtLeast(160) // 10ms frames
+            val scanStartSample = (numSamples - (sampleRate * 1.6f).roundToInt()).coerceAtLeast(0)
+            val frames = ArrayList<FrameStats>()
+            var pos = scanStartSample
+            while (pos + frameLen <= numSamples) {
+                var peak = 0
+                var sumSq = 0.0
+                var sumDiff = 0.0
+                var zeroCrossings = 0
+                var prev = samples[pos].toInt()
+                for (i in pos until pos + frameLen) {
+                    val v = samples[i].toInt()
+                    val av = abs(v)
+                    if (av > peak) peak = av
+                    sumSq += v.toDouble() * v.toDouble()
+                    if (i > pos) {
+                        sumDiff += abs(v - prev).toDouble()
+                        if ((v >= 0) != (prev >= 0)) zeroCrossings++
+                    }
+                    prev = v
+                }
+                frames += FrameStats(
+                    startSample = pos,
+                    endSample = pos + frameLen,
+                    peak = peak,
+                    rms = kotlin.math.sqrt(sumSq / frameLen),
+                    avgDiff = sumDiff / (frameLen - 1).coerceAtLeast(1),
+                    zcr = zeroCrossings.toDouble() / frameLen
+                )
+                pos += frameLen
+            }
+
+            if (frames.size >= 12) {
+                // Rule 1: Detect quiet silence run (>= 60ms) followed by static/crackle burst in the final 0.8s
+                val searchBurstFrom = (frames.size - 80).coerceAtLeast(6)
+                var burstCutFrame: Int? = null
+                for (i in searchBurstFrom until frames.size) {
+                    val f = frames[i]
+                    val isStaticBurst = f.avgDiff > 2200.0 ||
+                        (f.peak > 8000 && f.zcr > 0.22) ||
+                        (f.avgDiff > 1600.0 && f.peak > 6000)
+                    if (isStaticBurst) {
+                        // Look backward for preceding quiet gap (>= 60ms / 6 frames)
+                        var quietCount = 0
+                        var quietStartIdx = i
+                        var j = i - 1
+                        while (j >= 0 && frames[j].rms < 320.0 && frames[j].peak < 1300) {
+                            quietCount++
+                            quietStartIdx = j
+                            j--
+                        }
+                        if (quietCount >= 6) {
+                            // Keep up to 40ms of clean trailing room tone after speech ends
+                            burstCutFrame = minOf(i, quietStartIdx + 4)
+                            break
+                        }
+                    }
+                }
+
+                // Rule 2: Extreme high-frequency digital clipping right at the very end (final 250ms)
+                if (burstCutFrame == null) {
+                    val tailStart = (frames.size - 25).coerceAtLeast(0)
+                    for (i in tailStart until frames.size) {
+                        val f = frames[i]
+                        if (f.avgDiff > 4500.0 && f.peak > 16000) {
+                            burstCutFrame = i
+                            break
+                        }
+                    }
+                }
+
+                val limitFrame = burstCutFrame ?: frames.size
+                // Trim excess trailing silence beyond 120ms after the last audible speech frame
+                var lastAudibleFrame = -1
+                for (i in (limitFrame - 1) downTo 0) {
+                    if (frames[i].rms >= 180.0 || frames[i].peak >= 700) {
+                        lastAudibleFrame = i
+                        break
+                    }
+                }
+                val finalFrameCount = if (lastAudibleFrame >= 0) {
+                    minOf(limitFrame, lastAudibleFrame + 12)
+                } else {
+                    limitFrame
+                }
+                if (finalFrameCount in 1 until frames.size) {
+                    cutSampleCount = frames[finalFrameCount - 1].endSample
+                }
+            }
+        }
+
+        // Apply clean 12ms fade-in and 25ms fade-out
+        val fadeInSamples = minOf((sampleRate * 0.012f).roundToInt(), cutSampleCount / 4)
+        for (i in 0 until fadeInSamples) {
+            val gain = i.toFloat() / fadeInSamples.coerceAtLeast(1)
+            samples[i] = (samples[i] * gain).roundToInt().toShort()
+        }
+        val fadeOutSamples = minOf((sampleRate * 0.025f).roundToInt(), cutSampleCount / 4)
+        val fadeOutStart = cutSampleCount - fadeOutSamples
+        for (i in 0 until fadeOutSamples) {
+            val gain = 1.0f - (i + 1).toFloat() / fadeOutSamples.coerceAtLeast(1)
+            val idx = fadeOutStart + i
+            samples[idx] = (samples[idx] * gain).roundToInt().toShort()
+        }
+
+        val outBytes = ByteArray(cutSampleCount * 2)
+        ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples, 0, cutSampleCount)
+        return outBytes
+    }
+
+    /**
+     * Applies a micro tail fade-out after time-stretching and appends 60ms of zero silence
+     * so LAME flushes the final MP3 frame cleanly at exact zero amplitude.
+     */
+    fun finalizePcmForMp3(pcmBytes: ByteArray, sampleRate: Int): ByteArray {
+        val alignedLen = pcmBytes.size and -2
+        if (alignedLen <= 0) return pcmBytes
+
+        val numSamples = alignedLen / 2
+        val samples = ShortArray(numSamples)
+        ByteBuffer.wrap(pcmBytes, 0, alignedLen).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+
+        val fadeOutSamples = minOf((sampleRate * 0.018f).roundToInt(), numSamples / 4)
+        val fadeOutStart = numSamples - fadeOutSamples
+        for (i in 0 until fadeOutSamples) {
+            val gain = 1.0f - (i + 1).toFloat() / fadeOutSamples.coerceAtLeast(1)
+            val idx = fadeOutStart + i
+            samples[idx] = (samples[idx] * gain).roundToInt().toShort()
+        }
+
+        val padSamples = (sampleRate * 0.060f).roundToInt().coerceAtLeast(576)
+        val outBytes = ByteArray((numSamples + padSamples) * 2)
+        ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+        return outBytes
+    }
 }
