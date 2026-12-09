@@ -1,0 +1,6 @@
+{
+  "name": "KelamSuara",
+  "description": "Studio TTS Bahasa Indonesia dengan karakter suara laki-laki bertema Dark Psikologi, kontrol kecepatan, transkripsi audio akurat, serta ekspor MP3 menggunakan Gemini dan OpenRouter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

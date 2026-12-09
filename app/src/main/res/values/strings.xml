@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">KelamSuara</string>
+    <string name="nav_tts">Suara TTS</string>
+    <string name="nav_transcribe">Transkrip</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="voice_persona_name">Arka · Bariton Kelam</string>
+    <string name="voice_persona_desc">Suara laki-laki dalam &amp; berwibawa untuk narasi Dark Psikologi</string>
+    <string name="generate_voice_cta">Hasilkan Suara</string>
+    <string name="export_mp3_cta">Export MP3</string>
+    <string name="transcribe_pick_audio">Pilih File Audio</string>
+    <string name="transcribe_record_audio">Rekam Suara</string>
+    <string name="transcribe_stop_record">Hentikan Rekaman</string>
+    <string name="download_txt_cta">Download TXT</string>
+    <string name="download_srt_cta">Download SRT</string>
+</resources>
