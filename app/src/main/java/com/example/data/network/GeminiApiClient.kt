@@ -21,6 +21,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
+data class GeminiModelCatalog(
+    val ttsModels: List<ModelOption>,
+    val audioTranscribeModels: List<ModelOption>
+)
+
 class GeminiApiClient {
 
     private val client = OkHttpClient.Builder()
@@ -32,30 +37,103 @@ class GeminiApiClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    suspend fun fetchAvailableModels(): GeminiModelCatalog = withContext(Dispatchers.IO) {
+        val apiKey = ApiKeyConfig.geminiApiKey
+        require(ApiKeyConfig.isGeminiConfigured) {
+            "GEMINI_API_KEY belum diisi. Masukkan API Key Gemini Anda di menu Pengaturan."
+        }
+
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
+
+        val response = client.newCall(request).execute()
+        val responseBody = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw IllegalStateException(parseGeminiError(response.code, responseBody))
+        }
+
+        val root = json.parseToJsonElement(responseBody).jsonObject
+        val rawModels = root["models"]?.jsonArray ?: emptyList()
+
+        val ttsList = mutableListOf<ModelOption>()
+        val transcribeList = mutableListOf<ModelOption>()
+
+        for (el in rawModels) {
+            val obj = el.jsonObject
+            val fullName = obj["name"]?.jsonPrimitive?.content ?: continue
+            val id = fullName.removePrefix("models/").trim()
+            val displayName = obj["displayName"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { id }
+            val description = obj["description"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val methods = obj["supportedGenerationMethods"]?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.content }
+                ?: emptyList()
+
+            if (!methods.contains("generateContent")) continue
+
+            val lower = id.lowercase()
+            if (lower.contains("tts")) {
+                ttsList += ModelOption(
+                    id = id,
+                    displayName = displayName,
+                    provider = ModelProvider.GEMINI,
+                    endpointKind = ModelEndpointKind.GEMINI_TTS,
+                    description = description
+                )
+            } else if (
+                lower.startsWith("gemini-") &&
+                !lower.contains("embedding") &&
+                !lower.contains("imagen") &&
+                !lower.contains("veo") &&
+                !lower.contains("image") &&
+                !lower.contains("robotics") &&
+                !lower.contains("computer-use")
+            ) {
+                transcribeList += ModelOption(
+                    id = id,
+                    displayName = displayName,
+                    provider = ModelProvider.GEMINI,
+                    endpointKind = ModelEndpointKind.GEMINI_AUDIO,
+                    description = description
+                )
+            }
+        }
+
+        GeminiModelCatalog(
+            ttsModels = ttsList.sortedByDescending { it.id },
+            audioTranscribeModels = transcribeList.sortedByDescending { it.id }
+        )
+    }
+
     suspend fun synthesizeDarkPsychologyTts(
         text: String,
+        modelId: String,
         speed: Float
     ): TtsAudioResult = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.geminiApiKey
         require(ApiKeyConfig.isGeminiConfigured) {
             "GEMINI_API_KEY belum diisi. Masukkan API Key Gemini Anda di menu Pengaturan."
         }
+        require(modelId.isNotBlank()) {
+            "Pilih model TTS Gemini yang tersedia terlebih dahulu."
+        }
 
         val cleanText = text.trim()
         require(cleanText.isNotEmpty()) { "Teks tidak boleh kosong." }
 
-        val pacingCue = when {
-            speed <= 0.80f -> "Gunakan tempo yang sangat lambat, berat, dan penuh penekanan psikologis."
-            speed < 0.95f -> "Gunakan tempo agak lambat, tenang, dan menghipnotis khas dokumenter dark psikologi."
-            speed <= 1.08f -> "Gunakan tempo narasi yang tenang, tegas, dan berwibawa."
-            else -> "Gunakan tempo yang lebih tajam dan intens namun tetap berwibawa dan jelas."
+        val paceDetail = when {
+            speed <= 0.80f -> "Adapt pacing to deliberate slow tempo while keeping tight dry articulation."
+            speed < 0.95f -> "Adapt pacing slightly unhurried while preserving analytical control."
+            speed <= 1.08f -> "Steady medium-fast pacing with confident downward inflections."
+            else -> "Brisk, crisp medium-fast pacing with sharp analytical emphasis."
         }
 
         val prompt = """
-            Bacakan naskah bahasa Indonesia berikut dengan suara laki-laki yang dalam, berat, tenang, misterius, dan sangat natural untuk konten dark psikologi.
-            $pacingCue
-            Berikan jeda singkat yang dramatis pada tanda koma, titik, dan elipsis (...).
-            Hanya bacakan naskah di bawah ini secara persis tanpa menambah kalimat pembuka atau penutup:
+            Voice Design & Delivery Direction:
+            A calm, deep, and authoritative Indonesian male voice in his early 30s. Close-mic studio recording, dry acoustics, crisp articulation, slightly mysterious and analytical tone. $paceDetail Subtle micro-pauses before key words, zero theatrical exaggeration.
+            Read ONLY the exact Indonesian script below verbatim without adding any intro, outro, or commentary:
 
             $cleanText
         """.trimIndent()
@@ -84,8 +162,9 @@ class GeminiApiClient {
             }
         }.toString()
 
+        val safeModel = modelId.removePrefix("models/").trim()
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent")
             .header("x-goog-api-key", apiKey)
             .post(bodyJson.toRequestBody(jsonMediaType))
             .build()
@@ -118,7 +197,7 @@ class GeminiApiClient {
         }
 
         val encoded = base64Audio
-            ?: throw IllegalStateException("Data audio tidak ditemukan pada respons Gemini TTS.")
+            ?: throw IllegalStateException("Data audio tidak ditemukan pada respons model $safeModel.")
 
         val pcmBytes = Base64.decode(encoded, Base64.DEFAULT)
         val rateMatch = Regex("rate=(\\d+)").find(mimeType)
@@ -132,15 +211,20 @@ class GeminiApiClient {
 
     suspend fun transcribeAudioIndonesian(
         audioBytes: ByteArray,
-        mimeType: String
+        mimeType: String,
+        fileName: String,
+        modelId: String
     ): TranscriptResult = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.geminiApiKey
         require(ApiKeyConfig.isGeminiConfigured) {
             "GEMINI_API_KEY belum diisi. Masukkan API Key Gemini Anda di menu Pengaturan."
         }
+        require(modelId.isNotBlank()) {
+            "Pilih model transkripsi Gemini yang tersedia terlebih dahulu."
+        }
 
         val base64Data = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
-        val normalizedMime = if (mimeType.startsWith("audio/")) mimeType else "audio/mpeg"
+        val normalizedMime = normalizeAudioMime(mimeType, fileName)
 
         val instruction = """
             Transkripsikan seluruh ucapan bahasa Indonesia dalam audio ini dengan akurasi setinggi mungkin.
@@ -176,8 +260,9 @@ class GeminiApiClient {
             }
         }.toString()
 
+        val safeModel = modelId.removePrefix("models/").trim()
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent")
             .header("x-goog-api-key", apiKey)
             .post(bodyJson.toRequestBody(jsonMediaType))
             .build()
@@ -197,9 +282,25 @@ class GeminiApiClient {
             ?.jsonObject?.get("text")
             ?.jsonPrimitive?.content
             ?.trim()
-            ?: throw IllegalStateException("Gemini tidak mengembalikan hasil transkripsi.")
+            ?: throw IllegalStateException("Model $safeModel tidak mengembalikan hasil transkripsi.")
 
-        parseTranscriptJsonPayload(rawText, "Gemini · Flash Audio")
+        parseTranscriptJsonPayload(rawText, "Gemini · $safeModel")
+    }
+
+    private fun normalizeAudioMime(mimeType: String, fileName: String): String {
+        val lowerName = fileName.lowercase()
+        val lowerMime = mimeType.lowercase()
+        return when {
+            lowerName.endsWith(".wav") || lowerMime.contains("wav") -> "audio/wav"
+            lowerName.endsWith(".mp3") || lowerMime.contains("mpeg") || lowerMime.contains("mp3") -> "audio/mp3"
+            lowerName.endsWith(".m4a") || lowerMime.contains("mp4") || lowerMime.contains("m4a") -> "audio/mp4"
+            lowerName.endsWith(".ogg") || lowerMime.contains("ogg") -> "audio/ogg"
+            lowerName.endsWith(".flac") || lowerMime.contains("flac") -> "audio/flac"
+            lowerName.endsWith(".aac") || lowerMime.contains("aac") -> "audio/aac"
+            lowerName.endsWith(".webm") || lowerMime.contains("webm") -> "audio/webm"
+            mimeType.startsWith("audio/") -> mimeType
+            else -> "audio/mp3"
+        }
     }
 
     internal fun parseTranscriptJsonPayload(rawText: String, engineLabel: String): TranscriptResult {

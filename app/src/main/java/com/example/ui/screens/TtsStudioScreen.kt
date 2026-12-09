@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -66,6 +65,7 @@ import com.example.R
 import com.example.audio.ExportHelper
 import com.example.ui.KelamViewModel
 import com.example.ui.components.ApiKeyStatusRow
+import com.example.ui.components.ModelSelectorCard
 import com.example.ui.components.SpeedSelectorBar
 import com.example.ui.components.WaveformPlayerCard
 import com.example.ui.theme.BurnishedGold
@@ -168,7 +168,7 @@ fun TtsStudioScreen(
                             color = IvoryText
                         )
                         Text(
-                            text = "Narasi Bahasa Indonesia natural & menghipnotis",
+                            text = "Narasi Bahasa Indonesia natural & analitis",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateText
                         )
@@ -182,64 +182,94 @@ fun TtsStudioScreen(
                 onOpenSettings = onOpenSettings
             )
 
-            // Single Dedicated Male Voice Persona Card
+            // Single Dedicated Male Voice Persona Card with Voice Design Profile
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = SlateCard),
                 border = BorderStroke(1.dp, SubtleBorder)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(DeepBronze),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.RecordVoiceOver,
-                            contentDescription = "Karakter suara laki-laki",
-                            tint = BurnishedGold,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(DeepBronze),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = stringResource(R.string.voice_persona_name),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = IvoryText
+                            Icon(
+                                imageVector = Icons.Outlined.RecordVoiceOver,
+                                contentDescription = "Karakter suara laki-laki",
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Surface(
-                                color = SlateCardElevated,
-                                shape = RoundedCornerShape(6.dp)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "LAKI-LAKI",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SoftAmber,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = stringResource(R.string.voice_persona_name),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = IvoryText
                                 )
+                                Surface(
+                                    color = SlateCardElevated,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "LAKI-LAKI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SoftAmber,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.voice_persona_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SlateText
+                            )
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+
+                    Surface(
+                        color = MidnightSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, SubtleBorder)
+                    ) {
                         Text(
-                            text = stringResource(R.string.voice_persona_desc),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SlateText
+                            text = "Voice Design: Close-mic studio, dry acoustics, intonasi turun tegas, micro-pause sebelum kata kunci, tanpa dramatisasi berlebihan.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftAmber,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         )
                     }
                 }
             }
+
+            // Explicit Gemini TTS Model Selector (No forced default)
+            ModelSelectorCard(
+                title = "Model Suara TTS (Gemini)",
+                placeholder = "Pilih model TTS yang tersedia...",
+                selectedModel = uiState.selectedTtsModel,
+                availableModels = uiState.availableTtsModels,
+                isLoading = uiState.isLoadingTtsModels,
+                onRefreshModels = { viewModel.loadGeminiModels(silentOnEmpty = false) },
+                onSelectModel = viewModel::selectTtsModel,
+                testTagPrefix = "tts_model"
+            )
 
             // Speed Selector
             SpeedSelectorBar(
@@ -312,7 +342,7 @@ fun TtsStudioScreen(
                         maxLines = 10,
                         placeholder = {
                             Text(
-                                text = "Tulis atau tempel naskah dark psikologi di sini... Gunakan elipsis (...) untuk jeda dramatis.",
+                                text = "Tulis atau tempel naskah dark psikologi di sini... Gunakan elipsis (...) untuk micro-pause.",
                                 color = MutedText
                             )
                         },
@@ -337,6 +367,18 @@ fun TtsStudioScreen(
                             unfocusedTextColor = IvoryText,
                             cursorColor = BurnishedGold
                         )
+                    )
+
+                    // Optional OpenRouter Polish Model Selector
+                    ModelSelectorCard(
+                        title = "Model Poles Naskah (OpenRouter)",
+                        placeholder = "Pilih model OpenRouter (opsional)...",
+                        selectedModel = uiState.selectedPolishModel,
+                        availableModels = uiState.availablePolishModels,
+                        isLoading = uiState.isLoadingPolishModels,
+                        onRefreshModels = viewModel::loadOpenRouterPolishModels,
+                        onSelectModel = viewModel::selectPolishModel,
+                        testTagPrefix = "polish_model"
                     )
 
                     Row(

@@ -21,11 +21,26 @@ data class TranscriptResult(
     val engineLabel: String
 )
 
-enum class TranscribeEngine(val displayName: String, val subtitle: String) {
-    OPENROUTER_WHISPER("OpenRouter · Whisper v3", "Akurasi tinggi untuk audio Bahasa Indonesia"),
-    OPENROUTER_MULTIMODAL("OpenRouter · Multimodal", "Transkrip + timestamp SRT otomatis"),
-    GEMINI_DIRECT("Gemini · Flash Audio", "Transkripsi langsung via Gemini API")
+enum class ModelProvider(val displayName: String) {
+    OPENROUTER("OpenRouter"),
+    GEMINI("Gemini API")
 }
+
+enum class ModelEndpointKind(val badge: String) {
+    OPENROUTER_STT("STT Endpoint"),
+    OPENROUTER_AUDIO_CHAT("Multimodal Audio"),
+    OPENROUTER_TEXT_CHAT("Text / Naskah"),
+    GEMINI_TTS("Gemini TTS"),
+    GEMINI_AUDIO("Gemini Audio")
+}
+
+data class ModelOption(
+    val id: String,
+    val displayName: String,
+    val provider: ModelProvider,
+    val endpointKind: ModelEndpointKind,
+    val description: String = ""
+)
 
 object SrtFormatter {
     fun buildSrt(segments: List<TranscriptSegment>, fallbackText: String): String {

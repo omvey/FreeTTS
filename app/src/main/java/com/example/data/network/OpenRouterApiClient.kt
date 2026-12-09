@@ -14,6 +14,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -30,11 +31,152 @@ class OpenRouterApiClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    suspend fun fetchAvailableAudioModels(): List<ModelOption> = withContext(Dispatchers.IO) {
+        val apiKey = ApiKeyConfig.openRouterApiKey
+        require(ApiKeyConfig.isOpenRouterConfigured) {
+            "OPENROUTER_API_KEY belum diisi. Masukkan API Key OpenRouter Anda di menu Pengaturan."
+        }
+
+        val discovered = linkedMapOf<String, ModelOption>()
+
+        // 1. Dedicated STT models endpoint
+        runCatching {
+            val sttReq = Request.Builder()
+                .url("https://openrouter.ai/api/v1/audio/transcriptions/models")
+                .header("Authorization", "Bearer $apiKey")
+                .header("HTTP-Referer", "https://kelamsuara.app")
+                .header("X-Title", "KelamSuara")
+                .get()
+                .build()
+            client.newCall(sttReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body?.string().orEmpty()
+                    val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: emptyList()
+                    for (el in data) {
+                        val obj = el.jsonObject
+                        val id = obj["id"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        if (id.isEmpty()) continue
+                        val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { id }
+                        val desc = obj["description"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        discovered["STT:$id"] = ModelOption(
+                            id = id,
+                            displayName = name,
+                            provider = ModelProvider.OPENROUTER,
+                            endpointKind = ModelEndpointKind.OPENROUTER_STT,
+                            description = desc
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Multimodal chat models that accept audio input_modalities
+        val modelsReq = Request.Builder()
+            .url("https://openrouter.ai/api/v1/models")
+            .header("Authorization", "Bearer $apiKey")
+            .header("HTTP-Referer", "https://kelamsuara.app")
+            .header("X-Title", "KelamSuara")
+            .get()
+            .build()
+
+        client.newCall(modelsReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                if (discovered.isEmpty()) {
+                    throw IllegalStateException(parseOpenRouterError(resp.code, body))
+                }
+            } else {
+                val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: emptyList()
+                for (el in data) {
+                    val obj = el.jsonObject
+                    val id = obj["id"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    if (id.isEmpty()) continue
+                    val arch = obj["architecture"]?.jsonObject
+                    val inputModalities = arch?.get("input_modalities")?.jsonArray
+                        ?.mapNotNull { it.jsonPrimitive.content.lowercase() }
+                        ?: emptyList()
+                    val outputModalities = arch?.get("output_modalities")?.jsonArray
+                        ?.mapNotNull { it.jsonPrimitive.content.lowercase() }
+                        ?: emptyList()
+
+                    val supportsAudioIn = inputModalities.contains("audio")
+                    val isTranscriptionOut = outputModalities.contains("transcription")
+
+                    if (isTranscriptionOut) {
+                        val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { id }
+                        discovered["STT:$id"] = ModelOption(
+                            id = id,
+                            displayName = name,
+                            provider = ModelProvider.OPENROUTER,
+                            endpointKind = ModelEndpointKind.OPENROUTER_STT,
+                            description = obj["description"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        )
+                    } else if (supportsAudioIn && outputModalities.contains("text")) {
+                        val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { id }
+                        discovered["CHAT:$id"] = ModelOption(
+                            id = id,
+                            displayName = name,
+                            provider = ModelProvider.OPENROUTER,
+                            endpointKind = ModelEndpointKind.OPENROUTER_AUDIO_CHAT,
+                            description = obj["description"]?.jsonPrimitive?.content?.trim().orEmpty()
+                        )
+                    }
+                }
+            }
+        }
+
+        discovered.values.toList()
+    }
+
+    suspend fun fetchAvailableTextModels(): List<ModelOption> = withContext(Dispatchers.IO) {
+        val apiKey = ApiKeyConfig.openRouterApiKey
+        require(ApiKeyConfig.isOpenRouterConfigured) {
+            "OPENROUTER_API_KEY belum diisi. Masukkan API Key OpenRouter Anda di menu Pengaturan."
+        }
+
+        val req = Request.Builder()
+            .url("https://openrouter.ai/api/v1/models")
+            .header("Authorization", "Bearer $apiKey")
+            .header("HTTP-Referer", "https://kelamsuara.app")
+            .header("X-Title", "KelamSuara")
+            .get()
+            .build()
+
+        val resp = client.newCall(req).execute()
+        val body = resp.body?.string().orEmpty()
+        if (!resp.isSuccessful) {
+            throw IllegalStateException(parseOpenRouterError(resp.code, body))
+        }
+
+        val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: emptyList()
+        val result = mutableListOf<ModelOption>()
+        for (el in data) {
+            val obj = el.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.content?.trim().orEmpty()
+            if (id.isEmpty()) continue
+            val arch = obj["architecture"]?.jsonObject
+            val outputModalities = arch?.get("output_modalities")?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.content.lowercase() }
+                ?: listOf("text")
+            if (!outputModalities.contains("text")) continue
+
+            val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { id }
+            result += ModelOption(
+                id = id,
+                displayName = name,
+                provider = ModelProvider.OPENROUTER,
+                endpointKind = ModelEndpointKind.OPENROUTER_TEXT_CHAT,
+                description = obj["description"]?.jsonPrimitive?.content?.trim().orEmpty()
+            )
+        }
+        result
+    }
+
     suspend fun transcribeAudioIndonesian(
         audioBytes: ByteArray,
         mimeType: String,
         fileName: String,
-        useWhisperEndpoint: Boolean
+        model: ModelOption
     ): TranscriptResult = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.openRouterApiKey
         require(ApiKeyConfig.isOpenRouterConfigured) {
@@ -42,30 +184,78 @@ class OpenRouterApiClient {
         }
 
         val format = inferAudioFormat(mimeType, fileName)
-        val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
 
-        if (useWhisperEndpoint) {
-            val whisperAttempt = runCatching {
-                callWhisperTranscriptionsEndpoint(apiKey, base64Audio, format)
+        when (model.endpointKind) {
+            ModelEndpointKind.OPENROUTER_STT -> {
+                val multipartAttempt = runCatching {
+                    callSttMultipart(apiKey, audioBytes, format, model.id)
+                }
+                if (multipartAttempt.isSuccess) {
+                    return@withContext multipartAttempt.getOrThrow()
+                }
+                val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+                callSttJson(apiKey, base64Audio, format, model.id)
             }
-            if (whisperAttempt.isSuccess) {
-                return@withContext whisperAttempt.getOrThrow()
+            else -> {
+                val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+                callMultimodalChatTranscription(apiKey, base64Audio, format, model.id)
             }
-            // Fall back smoothly to OpenRouter multimodal chat if Whisper rejects a specific container format
         }
-
-        callMultimodalChatTranscription(apiKey, base64Audio, format)
     }
 
-    private fun callWhisperTranscriptionsEndpoint(
+    private fun callSttMultipart(
+        apiKey: String,
+        audioBytes: ByteArray,
+        format: String,
+        modelId: String
+    ): TranscriptResult {
+        val partMediaType = when (format) {
+            "wav" -> "audio/wav"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "ogg" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "webm" -> "audio/webm"
+            else -> "audio/mpeg"
+        }.toMediaType()
+
+        val multipartBody = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("model", modelId)
+            .addFormDataPart("language", "id")
+            .addFormDataPart(
+                "file",
+                "audio.$format",
+                audioBytes.toRequestBody(partMediaType)
+            )
+            .build()
+
+        val request = Request.Builder()
+            .url("https://openrouter.ai/api/v1/audio/transcriptions")
+            .header("Authorization", "Bearer $apiKey")
+            .header("HTTP-Referer", "https://kelamsuara.app")
+            .header("X-Title", "KelamSuara")
+            .post(multipartBody)
+            .build()
+
+        val response = client.newCall(request).execute()
+        val responseBody = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw IllegalStateException(parseOpenRouterError(response.code, responseBody))
+        }
+
+        return parseSttResponse(responseBody, modelId)
+    }
+
+    private fun callSttJson(
         apiKey: String,
         base64Audio: String,
-        format: String
+        format: String,
+        modelId: String
     ): TranscriptResult {
         val bodyJson = buildJsonObject {
-            put("model", "openai/whisper-large-v3")
+            put("model", modelId)
             put("language", "id")
-            put("response_format", "verbose_json")
             putJsonObject("input_audio") {
                 put("data", base64Audio)
                 put("format", format)
@@ -86,7 +276,21 @@ class OpenRouterApiClient {
             throw IllegalStateException(parseOpenRouterError(response.code, responseBody))
         }
 
-        val root = json.parseToJsonElement(responseBody).jsonObject
+        return parseSttResponse(responseBody, modelId)
+    }
+
+    private fun parseSttResponse(responseBody: String, modelId: String): TranscriptResult {
+        val trimmed = responseBody.trim()
+        if (!trimmed.startsWith("{")) {
+            return TranscriptResult(
+                fullText = trimmed,
+                srtText = SrtFormatter.buildSrt(emptyList(), trimmed),
+                segments = emptyList(),
+                engineLabel = "OpenRouter · $modelId"
+            )
+        }
+
+        val root = json.parseToJsonElement(trimmed).jsonObject
         val text = root["text"]?.jsonPrimitive?.content?.trim().orEmpty()
         val segments = root["segments"]?.jsonArray?.mapNotNull { el ->
             val obj = el.jsonObject
@@ -98,23 +302,24 @@ class OpenRouterApiClient {
             )
         } ?: emptyList()
 
-        if (text.isEmpty() && segments.isEmpty()) {
-            throw IllegalStateException("Whisper tidak mengembalikan teks transkrip.")
+        val finalText = text.ifEmpty { segments.joinToString(" ") { it.text } }
+        if (finalText.isEmpty()) {
+            throw IllegalStateException("Model $modelId tidak mengembalikan teks transkrip.")
         }
 
-        val finalText = text.ifEmpty { segments.joinToString(" ") { it.text } }
         return TranscriptResult(
             fullText = finalText,
             srtText = SrtFormatter.buildSrt(segments, finalText),
             segments = segments,
-            engineLabel = "OpenRouter · Whisper v3"
+            engineLabel = "OpenRouter · $modelId"
         )
     }
 
     private fun callMultimodalChatTranscription(
         apiKey: String,
         base64Audio: String,
-        format: String
+        format: String,
+        modelId: String
     ): TranscriptResult {
         val prompt = """
             Transkripsikan audio bahasa Indonesia ini secara akurat dan verbatim.
@@ -129,7 +334,7 @@ class OpenRouterApiClient {
         """.trimIndent()
 
         val bodyJson = buildJsonObject {
-            put("model", "google/gemini-2.5-flash")
+            put("model", modelId)
             put("temperature", 0.1)
             putJsonArray("messages") {
                 addJsonObject {
@@ -172,15 +377,21 @@ class OpenRouterApiClient {
             ?.jsonObject?.get("content")
             ?.jsonPrimitive?.content
             ?.trim()
-            ?: throw IllegalStateException("OpenRouter tidak mengembalikan hasil transkripsi.")
+            ?: throw IllegalStateException("Model $modelId tidak mengembalikan hasil transkripsi.")
 
-        return parseOpenRouterTranscriptJson(content)
+        return parseOpenRouterTranscriptJson(content, modelId)
     }
 
-    suspend fun polishDarkPsychologyScript(rawText: String): String = withContext(Dispatchers.IO) {
+    suspend fun polishDarkPsychologyScript(
+        rawText: String,
+        modelId: String
+    ): String = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.openRouterApiKey
         require(ApiKeyConfig.isOpenRouterConfigured) {
             "OPENROUTER_API_KEY belum diisi. Masukkan API Key OpenRouter Anda di menu Pengaturan."
+        }
+        require(modelId.isNotBlank()) {
+            "Pilih model OpenRouter untuk memoles naskah terlebih dahulu."
         }
 
         val cleanInput = rawText.trim()
@@ -188,16 +399,16 @@ class OpenRouterApiClient {
 
         val systemPrompt = """
             Kamu adalah penulis naskah narasi Dark Psikologi berbahasa Indonesia kelas profesional.
-            Ubah dan poles naskah pengguna menjadi monolog bahasa Indonesia yang tajam, misterius, tenang, psikologis, dan memikat untuk dibacakan oleh narator laki-laki bersuara berat.
+            Ubah dan poles naskah pengguna menjadi monolog bahasa Indonesia yang analitis, tajam, tenang, sedikit misterius, tanpa drama berlebihan, dan pas dibacakan oleh narator laki-laki awal 30-an bersuara dalam.
             Aturan:
             - Pertahankan makna dan pesan inti dari naskah pengguna.
-            - Gunakan tanda elipsis (...) dan koma untuk menciptakan jeda dramatis yang natural saat dibacakan TTS.
+            - Gunakan tanda elipsis (...) dan koma secara halus untuk micro-pause sebelum kata kunci penting.
             - Jangan sertakan judul, tanda kutip pembungkus, emoji, atau instruksi panggung dalam kurung. Kembalikan hanya teks siap baca.
         """.trimIndent()
 
         val bodyJson = buildJsonObject {
-            put("model", "google/gemini-2.5-flash")
-            put("temperature", 0.7)
+            put("model", modelId)
+            put("temperature", 0.65)
             putJsonArray("messages") {
                 addJsonObject {
                     put("role", "system")
@@ -233,12 +444,12 @@ class OpenRouterApiClient {
             ?.trim()
 
         if (polished.isNullOrBlank()) {
-            throw IllegalStateException("OpenRouter tidak mengembalikan naskah yang dipoles.")
+            throw IllegalStateException("Model $modelId tidak mengembalikan naskah yang dipoles.")
         }
         polished
     }
 
-    private fun parseOpenRouterTranscriptJson(raw: String): TranscriptResult {
+    private fun parseOpenRouterTranscriptJson(raw: String, modelId: String): TranscriptResult {
         val cleaned = raw
             .removePrefix("```json")
             .removePrefix("```")
@@ -263,14 +474,14 @@ class OpenRouterApiClient {
                 fullText = finalText,
                 srtText = SrtFormatter.buildSrt(segments, finalText),
                 segments = segments,
-                engineLabel = "OpenRouter · Multimodal"
+                engineLabel = "OpenRouter · $modelId"
             )
         } catch (_: Exception) {
             TranscriptResult(
                 fullText = cleaned,
                 srtText = SrtFormatter.buildSrt(emptyList(), cleaned),
                 segments = emptyList(),
-                engineLabel = "OpenRouter · Multimodal"
+                engineLabel = "OpenRouter · $modelId"
             )
         }
     }

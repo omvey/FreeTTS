@@ -9,7 +9,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,16 +41,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -66,9 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.network.TranscribeEngine
+import com.example.data.network.ModelProvider
 import com.example.ui.KelamViewModel
 import com.example.ui.components.ApiKeyStatusRow
+import com.example.ui.components.ModelSelectorCard
 import com.example.ui.components.formatMillis
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.DeepBronze
@@ -77,7 +78,6 @@ import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MidnightSurface
 import com.example.ui.theme.MutedCrimson
-import com.example.ui.theme.MutedText
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateCardElevated
@@ -134,6 +134,11 @@ fun TranscribeScreen(
         }
     }
 
+    val modelsForSelectedProvider = when (uiState.selectedTranscribeProvider) {
+        ModelProvider.OPENROUTER -> uiState.availableOpenRouterAudioModels
+        ModelProvider.GEMINI -> uiState.availableGeminiAudioModels
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -154,7 +159,7 @@ fun TranscribeScreen(
                     color = IvoryText
                 )
                 Text(
-                    text = "Ubah rekaman atau file audio menjadi teks bahasa Indonesia dengan akurasi tinggi, lalu unduh TXT atau SRT.",
+                    text = "Pilih provider dan model audio yang tersedia untuk transkripsi akurat, lalu unduh TXT atau SRT.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateText
                 )
@@ -349,7 +354,7 @@ fun TranscribeScreen(
                 }
             }
 
-            // Engine Selector Card
+            // Provider + Live Available Model Picker Card (No locked default)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = SlateCard),
@@ -357,65 +362,71 @@ fun TranscribeScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Mesin Transkripsi AI",
+                        text = "Provider & Model Transkripsi",
                         style = MaterialTheme.typography.titleMedium,
                         color = IvoryText
                     )
-                    TranscribeEngine.entries.forEach { engine ->
-                        val selected = uiState.selectedEngine == engine
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { viewModel.selectTranscribeEngine(engine) }
-                                .testTag("engine_${engine.name}"),
-                            color = if (selected) DeepBronze.copy(alpha = 0.55f) else MidnightSurface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) BurnishedGold.copy(alpha = 0.65f) else SubtleBorder
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ModelProvider.entries.forEach { provider ->
+                            val selected = uiState.selectedTranscribeProvider == provider
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.selectTranscribeProvider(provider) },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("provider_${provider.name}"),
+                                label = {
+                                    Text(
+                                        text = provider.displayName,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MidnightSurface,
+                                    labelColor = SlateText,
+                                    selectedContainerColor = BurnishedGold,
+                                    selectedLabelColor = ObsidianBg
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
                                     selected = selected,
-                                    onClick = { viewModel.selectTranscribeEngine(engine) },
-                                    colors = RadioButtonDefaults.colors(
-                                        selectedColor = BurnishedGold,
-                                        unselectedColor = SlateText
-                                    )
+                                    borderColor = SubtleBorder,
+                                    selectedBorderColor = BurnishedGold
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Column {
-                                    Text(
-                                        text = engine.displayName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (selected) SoftAmber else IvoryText
-                                    )
-                                    Text(
-                                        text = engine.subtitle,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = SlateText
-                                    )
-                                }
-                            }
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    ModelSelectorCard(
+                        title = "Model ${uiState.selectedTranscribeProvider.displayName}",
+                        placeholder = "Pilih model audio yang tersedia...",
+                        selectedModel = uiState.selectedTranscribeModel,
+                        availableModels = modelsForSelectedProvider,
+                        isLoading = uiState.isLoadingTranscribeModels,
+                        onRefreshModels = {
+                            when (uiState.selectedTranscribeProvider) {
+                                ModelProvider.OPENROUTER -> viewModel.loadOpenRouterAudioModels(silentOnEmpty = false)
+                                ModelProvider.GEMINI -> viewModel.loadGeminiModels(silentOnEmpty = false)
+                            }
+                        },
+                        onSelectModel = viewModel::selectTranscribeModel,
+                        testTagPrefix = "transcribe_model"
+                    )
 
                     Button(
                         onClick = { viewModel.transcribeAudio() },
-                        enabled = uiState.hasStagedAudio && !isRecording && !uiState.isTranscribing,
+                        enabled = uiState.hasStagedAudio &&
+                            uiState.selectedTranscribeModel != null &&
+                            !isRecording &&
+                            !uiState.isTranscribing,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -437,8 +448,13 @@ fun TranscribeScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Mentranskripsi Audio...")
                         } else {
+                            val ctaLabel = if (uiState.selectedTranscribeModel == null) {
+                                "Pilih Model Dahulu untuk Transkripsi"
+                            } else {
+                                "Mulai Transkripsi Indonesia"
+                            }
                             Text(
-                                text = "Mulai Transkripsi Indonesia",
+                                text = ctaLabel,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -499,7 +515,7 @@ fun TranscribeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Hasil Transkripsi",
                                     style = MaterialTheme.typography.titleMedium,
@@ -508,7 +524,9 @@ fun TranscribeScreen(
                                 Text(
                                     text = "${uiState.transcriptEngineUsed} · $wordCount kata",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = SoftAmber
+                                    color = SoftAmber,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             IconButton(

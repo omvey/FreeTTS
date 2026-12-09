@@ -15,8 +15,9 @@ import com.example.data.local.HistoryEntity
 import com.example.data.local.KelamDatabase
 import com.example.data.network.ApiKeyConfig
 import com.example.data.network.GeminiApiClient
+import com.example.data.network.ModelOption
+import com.example.data.network.ModelProvider
 import com.example.data.network.OpenRouterApiClient
-import com.example.data.network.TranscribeEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,18 +42,24 @@ data class DarkPsychPreset(
 
 data class KelamUiState(
     val scriptText: String = "",
-    val selectedSpeed: Float = 0.85f,
+    val selectedSpeed: Float = 1.0f,
+    val availableTtsModels: List<ModelOption> = emptyList(),
+    val selectedTtsModel: ModelOption? = null,
+    val isLoadingTtsModels: Boolean = false,
+    val availablePolishModels: List<ModelOption> = emptyList(),
+    val selectedPolishModel: ModelOption? = null,
+    val isLoadingPolishModels: Boolean = false,
     val isGeneratingTts: Boolean = false,
     val isPolishingScript: Boolean = false,
     val generatedMp3Path: String? = null,
     val generatedDurationMs: Long = 0L,
     val waveformBars: List<Float> = List(42) { 0.18f },
     val ttsError: String? = null,
-    val selectedEngine: TranscribeEngine = if (ApiKeyConfig.isOpenRouterConfigured) {
-        TranscribeEngine.OPENROUTER_WHISPER
-    } else {
-        TranscribeEngine.GEMINI_DIRECT
-    },
+    val selectedTranscribeProvider: ModelProvider = ModelProvider.OPENROUTER,
+    val availableOpenRouterAudioModels: List<ModelOption> = emptyList(),
+    val availableGeminiAudioModels: List<ModelOption> = emptyList(),
+    val selectedTranscribeModel: ModelOption? = null,
+    val isLoadingTranscribeModels: Boolean = false,
     val stagedAudioName: String? = null,
     val stagedAudioMime: String = "audio/wav",
     val stagedAudioSizeKb: Int = 0,
@@ -97,6 +104,12 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                         isOpenRouterConfigured = ApiKeyConfig.isOpenRouterConfigured
                     )
                 }
+                if (ApiKeyConfig.isGeminiConfigured && _uiState.value.availableTtsModels.isEmpty()) {
+                    loadGeminiModels(silentOnEmpty = true)
+                }
+                if (ApiKeyConfig.isOpenRouterConfigured && _uiState.value.availableOpenRouterAudioModels.isEmpty()) {
+                    loadOpenRouterAudioModels(silentOnEmpty = true)
+                }
             }
         }
     }
@@ -107,15 +120,15 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
     val presets = listOf(
         DarkPsychPreset(
             title = "Kekuatan Diam",
-            script = "Jangan pernah menjelaskan dirimu kepada orang yang sudah memutuskan untuk salah paham. Dalam psikologi gelap... keheningan adalah senjata paling tajam. Ketika kamu berhenti membela diri, mereka kehilangan kendali atas emosimu... dan mulai mempertanyakan diri mereka sendiri."
+            script = "Jangan pernah menjelaskan dirimu kepada orang yang sudah memutuskan untuk salah paham. Dalam psikologi gelap... keheningan adalah instrumen kendali yang paling tajam. Ketika kamu berhenti membela diri, mereka kehilangan akses atas emosimu... dan mulai mempertanyakan kesimpulan mereka sendiri."
         ),
         DarkPsychPreset(
             title = "Efek Cermin",
-            script = "Manusia secara tidak sadar mencintai dirinya sendiri di dalam diri orang lain. Jika kamu ingin membuat seseorang merasa terikat tanpa menyadarinya... tiru ritme napasnya, ulangi tiga kata terakhirnya dengan tenang, dan biarkan tatapanmu bertahan dua detik lebih lama."
+            script = "Manusia secara tidak sadar tertarik pada cerminan dirinya sendiri. Jika kamu ingin membaca dan mengarahkan percakapan tanpa perlawanan... samakan ritme napasmu, ulangi tiga kata kunci terakhir mereka dengan tenang, dan tahan jeda sebelum menjawab."
         ),
         DarkPsychPreset(
             title = "Ilusi Pilihan",
-            script = "Orang tidak suka merasa dipaksa, tapi mereka sangat mudah diarahkan ketika merasa memilih sendiri. Berikan dua opsi yang keduanya menguntungkanmu... maka pikiran mereka akan sibuk memilih, dan lupa mempertanyakan tujuan sebenarnya."
+            script = "Orang selalu menolak merasa dipaksa, tetapi mereka sangat mudah diarahkan saat merasa memegang kendali. Berikan dua opsi yang sama-sama menguntungkan posisimu... maka pikiran analitis mereka akan sibuk membandingkan, dan lupa menanyakan motif aslimu."
         )
     )
 
@@ -130,6 +143,169 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyPreset(preset: DarkPsychPreset) {
         _uiState.update { it.copy(scriptText = preset.script, ttsError = null) }
+    }
+
+    fun selectTtsModel(model: ModelOption) {
+        _uiState.update { it.copy(selectedTtsModel = model, ttsError = null) }
+    }
+
+    fun selectPolishModel(model: ModelOption) {
+        _uiState.update { it.copy(selectedPolishModel = model, ttsError = null) }
+    }
+
+    fun selectTranscribeProvider(provider: ModelProvider) {
+        _uiState.update { state ->
+            val currentSel = state.selectedTranscribeModel
+            val keepSelection = if (currentSel?.provider == provider) currentSel else null
+            state.copy(
+                selectedTranscribeProvider = provider,
+                selectedTranscribeModel = keepSelection,
+                transcriptError = null
+            )
+        }
+        when (provider) {
+            ModelProvider.OPENROUTER -> {
+                if (_uiState.value.availableOpenRouterAudioModels.isEmpty() && ApiKeyConfig.isOpenRouterConfigured) {
+                    loadOpenRouterAudioModels(silentOnEmpty = false)
+                }
+            }
+            ModelProvider.GEMINI -> {
+                if (_uiState.value.availableGeminiAudioModels.isEmpty() && ApiKeyConfig.isGeminiConfigured) {
+                    loadGeminiModels(silentOnEmpty = false)
+                }
+            }
+        }
+    }
+
+    fun selectTranscribeModel(model: ModelOption) {
+        _uiState.update { it.copy(selectedTranscribeModel = model, transcriptError = null) }
+    }
+
+    fun loadGeminiModels(silentOnEmpty: Boolean = false) {
+        if (!ApiKeyConfig.isGeminiConfigured) {
+            if (!silentOnEmpty) {
+                _uiState.update {
+                    it.copy(
+                        ttsError = "GEMINI_API_KEY belum diisi. Atur di Pengaturan terlebih dahulu.",
+                        transcriptError = "GEMINI_API_KEY belum diisi. Atur di Pengaturan terlebih dahulu."
+                    )
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoadingTtsModels = true,
+                    isLoadingTranscribeModels = it.selectedTranscribeProvider == ModelProvider.GEMINI
+                )
+            }
+            runCatching {
+                geminiClient.fetchAvailableModels()
+            }.onSuccess { catalog ->
+                _uiState.update { state ->
+                    val validTts = state.selectedTtsModel?.takeIf { sel ->
+                        catalog.ttsModels.any { it.id == sel.id }
+                    }
+                    val validAudio = if (state.selectedTranscribeModel?.provider == ModelProvider.GEMINI) {
+                        state.selectedTranscribeModel.takeIf { sel ->
+                            catalog.audioTranscribeModels.any { it.id == sel.id }
+                        }
+                    } else state.selectedTranscribeModel
+
+                    state.copy(
+                        availableTtsModels = catalog.ttsModels,
+                        availableGeminiAudioModels = catalog.audioTranscribeModels,
+                        selectedTtsModel = validTts,
+                        selectedTranscribeModel = validAudio,
+                        isLoadingTtsModels = false,
+                        isLoadingTranscribeModels = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingTtsModels = false,
+                        isLoadingTranscribeModels = false,
+                        ttsError = if (silentOnEmpty) it.ttsError else (err.message ?: "Gagal memuat daftar model Gemini.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadOpenRouterAudioModels(silentOnEmpty: Boolean = false) {
+        if (!ApiKeyConfig.isOpenRouterConfigured) {
+            if (!silentOnEmpty) {
+                _uiState.update {
+                    it.copy(transcriptError = "OPENROUTER_API_KEY belum diisi. Atur di Pengaturan terlebih dahulu.")
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTranscribeModels = true, transcriptError = null) }
+            runCatching {
+                openRouterClient.fetchAvailableAudioModels()
+            }.onSuccess { models ->
+                _uiState.update { state ->
+                    val validSelection = if (state.selectedTranscribeModel?.provider == ModelProvider.OPENROUTER) {
+                        state.selectedTranscribeModel.takeIf { sel ->
+                            models.any { it.id == sel.id && it.endpointKind == sel.endpointKind }
+                        }
+                    } else state.selectedTranscribeModel
+
+                    state.copy(
+                        availableOpenRouterAudioModels = models,
+                        selectedTranscribeModel = validSelection,
+                        isLoadingTranscribeModels = false,
+                        transcriptError = if (models.isEmpty() && !silentOnEmpty) {
+                            "Tidak ada model audio OpenRouter yang ditemukan."
+                        } else null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingTranscribeModels = false,
+                        transcriptError = if (silentOnEmpty) it.transcriptError else (err.message ?: "Gagal memuat daftar model OpenRouter.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadOpenRouterPolishModels() {
+        if (!ApiKeyConfig.isOpenRouterConfigured) {
+            _uiState.update {
+                it.copy(ttsError = "OPENROUTER_API_KEY belum diisi. Atur di Pengaturan terlebih dahulu.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPolishModels = true, ttsError = null) }
+            runCatching {
+                openRouterClient.fetchAvailableTextModels()
+            }.onSuccess { models ->
+                _uiState.update { state ->
+                    val validSel = state.selectedPolishModel?.takeIf { sel ->
+                        models.any { it.id == sel.id }
+                    }
+                    state.copy(
+                        availablePolishModels = models,
+                        selectedPolishModel = validSel,
+                        isLoadingPolishModels = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingPolishModels = false,
+                        ttsError = err.message ?: "Gagal memuat daftar model OpenRouter."
+                    )
+                }
+            }
+        }
     }
 
     fun clearTtsError() {
@@ -162,6 +338,8 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                     snackbarMessage = "API Key berhasil disimpan di perangkat."
                 )
             }
+            if (ApiKeyConfig.isGeminiConfigured) loadGeminiModels(silentOnEmpty = true)
+            if (ApiKeyConfig.isOpenRouterConfigured) loadOpenRouterAudioModels(silentOnEmpty = true)
         }
     }
 
@@ -186,16 +364,21 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(ttsError = "Tulis ide atau naskah terlebih dahulu sebelum dipoles.") }
             return
         }
+        val model = _uiState.value.selectedPolishModel
+        if (model == null) {
+            _uiState.update { it.copy(ttsError = "Pilih model OpenRouter untuk Poles Gaya terlebih dahulu.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isPolishingScript = true, ttsError = null) }
             runCatching {
-                openRouterClient.polishDarkPsychologyScript(current)
+                openRouterClient.polishDarkPsychologyScript(current, model.id)
             }.onSuccess { polished ->
                 _uiState.update {
                     it.copy(
                         scriptText = polished,
                         isPolishingScript = false,
-                        snackbarMessage = "Naskah berhasil dipoles dengan gaya Dark Psikologi."
+                        snackbarMessage = "Naskah berhasil dipoles menggunakan ${model.displayName}."
                     )
                 }
             }.onFailure { err ->
@@ -215,12 +398,17 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(ttsError = "Masukkan teks bahasa Indonesia terlebih dahulu.") }
             return
         }
+        val model = _uiState.value.selectedTtsModel
+        if (model == null) {
+            _uiState.update { it.copy(ttsError = "Pilih model TTS Gemini yang tersedia terlebih dahulu.") }
+            return
+        }
         val speed = _uiState.value.selectedSpeed
 
         viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingTts = true, ttsError = null) }
             runCatching {
-                val ttsResult = geminiClient.synthesizeDarkPsychologyTts(text, speed)
+                val ttsResult = geminiClient.synthesizeDarkPsychologyTts(text, model.id, speed)
                 withContext(Dispatchers.Default) {
                     val stretchedPcm = PcmSpeedProcessor.adjustSpeed(
                         pcmBytes = ttsResult.pcmBytes,
@@ -255,7 +443,7 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                         contentText = text,
                         audioFilePath = mp3Path,
                         speed = speed,
-                        engineUsed = "Gemini TTS · Arka (${String.format("%.2fx", speed)})",
+                        engineUsed = "${model.id} · Arka (${String.format("%.2fx", speed)})",
                         durationMs = durationMs
                     )
                 )
@@ -278,10 +466,6 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun selectTranscribeEngine(engine: TranscribeEngine) {
-        _uiState.update { it.copy(selectedEngine = engine, transcriptError = null) }
     }
 
     fun loadPickedAudioUri(uri: Uri) {
@@ -367,28 +551,30 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val state = _uiState.value
+        val selectedModel = state.selectedTranscribeModel
+        if (selectedModel == null) {
+            _uiState.update { it.copy(transcriptError = "Pilih model transkripsi yang tersedia terlebih dahulu.") }
+            return
+        }
+
         val fileName = state.stagedAudioName ?: "audio.wav"
         val mimeType = state.stagedAudioMime
 
         viewModelScope.launch {
             _uiState.update { it.copy(isTranscribing = true, transcriptError = null) }
             runCatching {
-                when (state.selectedEngine) {
-                    TranscribeEngine.OPENROUTER_WHISPER -> openRouterClient.transcribeAudioIndonesian(
+                when (selectedModel.provider) {
+                    ModelProvider.OPENROUTER -> openRouterClient.transcribeAudioIndonesian(
                         audioBytes = bytes,
                         mimeType = mimeType,
                         fileName = fileName,
-                        useWhisperEndpoint = true
+                        model = selectedModel
                     )
-                    TranscribeEngine.OPENROUTER_MULTIMODAL -> openRouterClient.transcribeAudioIndonesian(
+                    ModelProvider.GEMINI -> geminiClient.transcribeAudioIndonesian(
                         audioBytes = bytes,
                         mimeType = mimeType,
                         fileName = fileName,
-                        useWhisperEndpoint = false
-                    )
-                    TranscribeEngine.GEMINI_DIRECT -> geminiClient.transcribeAudioIndonesian(
-                        audioBytes = bytes,
-                        mimeType = mimeType
+                        modelId = selectedModel.id
                     )
                 }
             }.onSuccess { result ->

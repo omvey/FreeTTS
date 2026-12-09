@@ -16,35 +16,52 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,13 +74,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.network.ApiKeyConfig
+import com.example.data.network.ModelOption
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.DeepBronze
 import com.example.ui.theme.DeepCrimson
 import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.EmeraldSurface
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MidnightSurface
 import com.example.ui.theme.MutedCrimson
 import com.example.ui.theme.MutedText
 import com.example.ui.theme.ObsidianBg
@@ -172,6 +190,357 @@ private fun StatusBadge(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModelSelectorCard(
+    title: String,
+    placeholder: String,
+    selectedModel: ModelOption?,
+    availableModels: List<ModelOption>,
+    isLoading: Boolean,
+    onRefreshModels: () -> Unit,
+    onSelectModel: (ModelOption) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    var showSheet by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+        border = BorderStroke(
+            1.dp,
+            if (selectedModel != null) BurnishedGold.copy(alpha = 0.45f) else SubtleBorder
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = BurnishedGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = IvoryText
+                    )
+                }
+
+                Surface(
+                    onClick = {
+                        if (!isLoading) onRefreshModels()
+                    },
+                    color = SlateCardElevated,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, SubtleBorder),
+                    modifier = Modifier.testTag("${testTagPrefix}_refresh")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 2.dp,
+                                color = BurnishedGold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Muat ulang model",
+                                tint = SoftAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isLoading) "Memuat..." else "Muat Model",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SoftAmber
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                onClick = {
+                    if (availableModels.isEmpty() && !isLoading) {
+                        onRefreshModels()
+                    }
+                    showSheet = true
+                },
+                color = MidnightSurface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (selectedModel == null) BurnishedGold.copy(alpha = 0.35f) else SubtleBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_picker")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedModel?.displayName ?: placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (selectedModel != null) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selectedModel != null) IvoryText else SoftAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (selectedModel != null) {
+                                "${selectedModel.id} · ${selectedModel.endpointKind.badge}"
+                            } else if (availableModels.isNotEmpty()) {
+                                "${availableModels.size} model tersedia — ketuk untuk memilih"
+                            } else {
+                                "Ketuk untuk memuat & memilih model yang tersedia"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Buka daftar model",
+                        tint = BurnishedGold
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val filtered = remember(availableModels, searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) availableModels else availableModels.filter {
+                it.id.lowercase().contains(q) ||
+                    it.displayName.lowercase().contains(q) ||
+                    it.endpointKind.badge.lowercase().contains(q)
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSheet = false },
+            sheetState = sheetState,
+            containerColor = MidnightSurface,
+            contentColor = IvoryText
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = IvoryText
+                    )
+                    Surface(
+                        onClick = { if (!isLoading) onRefreshModels() },
+                        color = SlateCardElevated,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh",
+                                tint = SoftAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Segarkan",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftAmber
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Cari nama atau ID model...", color = MutedText) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = SlateText
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = BurnishedGold,
+                        unfocusedBorderColor = SubtleBorder,
+                        focusedContainerColor = SlateCard,
+                        unfocusedContainerColor = SlateCard,
+                        focusedTextColor = IvoryText,
+                        unfocusedTextColor = IvoryText
+                    )
+                )
+
+                if (isLoading) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = BurnishedGold
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Mengambil daftar model yang tersedia...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateText
+                        )
+                    }
+                } else if (filtered.isEmpty()) {
+                    Surface(
+                        color = SlateCard,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SubtleBorder)
+                    ) {
+                        Text(
+                            text = if (availableModels.isEmpty()) {
+                                "Belum ada model yang termuat. Pastikan API Key sudah diisi di Pengaturan lalu ketuk Segarkan."
+                            } else {
+                                "Tidak ada model yang cocok dengan \"$searchQuery\"."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateText,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filtered, key = { "${it.endpointKind.name}:${it.id}" }) { model ->
+                            val isSelected = selectedModel?.id == model.id &&
+                                selectedModel.endpointKind == model.endpointKind
+                            Surface(
+                                onClick = {
+                                    onSelectModel(model)
+                                    showSheet = false
+                                },
+                                color = if (isSelected) DeepBronze.copy(alpha = 0.6f) else SlateCard,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) BurnishedGold else SubtleBorder
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = model.displayName,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isSelected) SoftAmber else IvoryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                color = SlateCardElevated,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = model.endpointKind.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SoftAmber,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 6.dp,
+                                                        vertical = 2.dp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = model.id,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SlateText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = "Terpilih",
+                                            tint = BurnishedGold,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SpeedSelectorBar(
     selectedSpeed: Float,
@@ -180,9 +549,9 @@ fun SpeedSelectorBar(
 ) {
     val presets = listOf(0.75f, 0.85f, 1.0f, 1.15f, 1.30f)
     val speedMood = when {
-        selectedSpeed <= 0.80f -> "Hipnotis & Berat"
-        selectedSpeed < 0.95f -> "Dark Psikologi Klasik"
-        selectedSpeed <= 1.05f -> "Natural & Berwibawa"
+        selectedSpeed <= 0.80f -> "Lambat & Penuh Tekanan"
+        selectedSpeed < 0.95f -> "Tenang & Menghipnotis"
+        selectedSpeed <= 1.05f -> "Sedang-Cepat Analitis (Voice Design)"
         selectedSpeed <= 1.20f -> "Tajam & Retensi Tinggi"
         else -> "Cepat & Intens"
     }
