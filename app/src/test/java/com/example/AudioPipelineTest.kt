@@ -2,6 +2,7 @@ package com.example
 
 import com.example.audio.Mp3Encoder
 import com.example.audio.PcmSpeedProcessor
+import com.example.data.VoiceStylePreset
 import com.example.data.network.SrtFormatter
 import com.example.data.network.TranscriptSegment
 import com.example.data.network.WordTiming
@@ -133,6 +134,16 @@ class AudioPipelineTest {
         ByteBuffer.wrap(finalized).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(outShorts)
         val tailMax = outShorts.takeLast(sampleRate / 10).maxOf { kotlin.math.abs(it.toInt()) }
         assertTrue("Trailing 100ms must have zero crackle spike, got peak=$tailMax", tailMax < 50)
+    }
+
+    @Test
+    fun `voice style presets include social media styles without stray colons`() {
+        val labels = VoiceStylePreset.entries.map { it.label }.toSet()
+        assertTrue(labels.containsAll(setOf("Akrab", "Hangat", "Misterius", "Informatif")))
+        VoiceStylePreset.entries.forEach { preset ->
+            assertTrue("Directive must not contain colons: ${preset.id}", !preset.geminiStyleDirective.contains(":"))
+            assertTrue("Directive must not be blank: ${preset.id}", preset.geminiStyleDirective.isNotBlank())
+        }
     }
 
     private fun createTempDirCompat(prefix: String): File {

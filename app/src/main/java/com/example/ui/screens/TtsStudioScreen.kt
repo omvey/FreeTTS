@@ -29,7 +29,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -37,6 +42,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.audio.ExportHelper
+import com.example.data.VoiceStylePreset
 import com.example.ui.KelamViewModel
 import com.example.ui.components.ApiKeyStatusRow
 import com.example.ui.components.ModelSelectorCard
@@ -155,7 +163,7 @@ fun TtsStudioScreen(
                         border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.5f))
                     ) {
                         Text(
-                            text = "DARK PSIKOLOGI · STUDIO TTS",
+                            text = "STUDIO SUARA · SOSMED & PSIKOLOGI",
                             style = MaterialTheme.typography.labelSmall,
                             color = SoftAmber,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -168,7 +176,7 @@ fun TtsStudioScreen(
                             color = IvoryText
                         )
                         Text(
-                            text = "Narasi Bahasa Indonesia natural & analitis",
+                            text = "Narasi Bahasa Indonesia · Gaya Sosmed & Analitis",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateText
                         )
@@ -182,7 +190,7 @@ fun TtsStudioScreen(
                 onOpenSettings = onOpenSettings
             )
 
-            // Single Dedicated Male Voice Persona Card with Voice Design Profile
+            // Single Dedicated Male Voice Persona + Selectable Gaya Sosmed Presets
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = SlateCard),
@@ -192,7 +200,7 @@ fun TtsStudioScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -244,17 +252,104 @@ fun TtsStudioScreen(
                         }
                     }
 
-                    Surface(
-                        color = MidnightSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, SubtleBorder)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Voice Design: Close-mic studio, dry acoustics, intonasi turun tegas, micro-pause sebelum kata kunci, tanpa dramatisasi berlebihan.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SoftAmber,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            text = "Preset Suara · Gaya Sosmed",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = IvoryText
                         )
+                        Surface(
+                            color = DeepBronze,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = uiState.selectedVoicePreset.categoryTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftAmber,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        viewModel.voicePresets.forEach { preset ->
+                            val isSelected = uiState.selectedVoicePreset == preset
+                            val presetIcon = when (preset) {
+                                VoiceStylePreset.AKRAB -> Icons.Outlined.Forum
+                                VoiceStylePreset.HANGAT -> Icons.Outlined.FavoriteBorder
+                                VoiceStylePreset.MISTERIUS -> Icons.Outlined.Visibility
+                                VoiceStylePreset.INFORMATIF -> Icons.Outlined.Lightbulb
+                                VoiceStylePreset.ANALITIS -> Icons.Outlined.Psychology
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.selectVoicePreset(preset) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("voice_preset_${preset.id}"),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = presetIcon,
+                                        contentDescription = preset.label,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = SlateCardElevated,
+                                    labelColor = SlateText,
+                                    iconColor = SoftAmber,
+                                    selectedContainerColor = BurnishedGold,
+                                    selectedLabelColor = ObsidianBg,
+                                    selectedLeadingIconColor = ObsidianBg
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = SubtleBorder,
+                                    selectedBorderColor = BurnishedGold
+                                )
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = MidnightSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.28f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = uiState.selectedVoicePreset.shortDesc,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = IvoryText
+                            )
+                            Text(
+                                text = uiState.selectedVoicePreset.deliveryCue,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SoftAmber
+                            )
+                        }
                     }
                 }
             }
@@ -304,7 +399,12 @@ fun TtsStudioScreen(
                         )
                     }
 
-                    // Quick Dark Psychology Presets
+                    // Quick Social Media & Psychology Script Presets
+                    Text(
+                        text = "Contoh Naskah Cepat (otomatis pilih gaya suara)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateText
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -509,6 +609,7 @@ fun TtsStudioScreen(
                         isPlaying = isThisPlaying,
                         currentPositionMs = posToShow,
                         durationMs = durToShow,
+                        voiceLabel = "Arka · ${uiState.selectedVoicePreset.label}",
                         onTogglePlay = { viewModel.playerManager.togglePlay(mp3Path) },
                         onSeekFraction = { frac -> viewModel.playerManager.seekToFraction(frac) },
                         onExportMp3 = {

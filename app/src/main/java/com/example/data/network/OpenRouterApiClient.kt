@@ -1,6 +1,7 @@
 package com.example.data.network
 
 import android.util.Base64
+import com.example.data.VoiceStylePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -443,7 +444,8 @@ class OpenRouterApiClient {
 
     suspend fun polishDarkPsychologyScript(
         rawText: String,
-        modelId: String
+        modelId: String,
+        voicePreset: VoiceStylePreset = VoiceStylePreset.default()
     ): String = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.openRouterApiKey
         require(ApiKeyConfig.isOpenRouterConfigured) {
@@ -457,11 +459,12 @@ class OpenRouterApiClient {
         require(cleanInput.isNotEmpty()) { "Tulis atau tempel naskah terlebih dahulu." }
 
         val systemPrompt = """
-            Kamu adalah penulis naskah narasi Dark Psikologi berbahasa Indonesia kelas profesional.
-            Ubah dan poles naskah pengguna menjadi monolog bahasa Indonesia yang analitis, tajam, tenang, sedikit misterius, tanpa drama berlebihan, dan pas dibacakan oleh narator laki-laki awal 30-an bersuara dalam.
+            Kamu adalah penulis naskah voiceover sosmed berbahasa Indonesia kelas profesional.
+            Ubah dan poles naskah pengguna agar pas dibacakan narator laki-laki awal 30-an dengan preset suara "${voicePreset.categoryTag}".
+            Karakter gaya yang diminta: ${voicePreset.polishGuidance}
             Aturan:
             - Pertahankan makna dan pesan inti dari naskah pengguna.
-            - Gunakan tanda elipsis (...) dan koma secara halus untuk micro-pause sebelum kata kunci penting.
+            - Gunakan tanda koma atau elipsis (...) secara halus untuk jeda napas dan micro-pause yang natural.
             - Jangan sertakan judul, tanda kutip pembungkus, emoji, atau instruksi panggung dalam kurung. Kembalikan hanya teks siap baca.
         """.trimIndent()
 

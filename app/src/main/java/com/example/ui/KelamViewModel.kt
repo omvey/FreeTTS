@@ -10,6 +10,7 @@ import com.example.audio.ExportHelper
 import com.example.audio.Mp3Encoder
 import com.example.audio.PcmSpeedProcessor
 import com.example.audio.WavUtils
+import com.example.data.VoiceStylePreset
 import com.example.data.local.ApiKeyPreferences
 import com.example.data.local.HistoryEntity
 import com.example.data.local.KelamDatabase
@@ -38,12 +39,14 @@ enum class HistoryFilter(val label: String) {
 
 data class DarkPsychPreset(
     val title: String,
-    val script: String
+    val script: String,
+    val voicePreset: VoiceStylePreset = VoiceStylePreset.default()
 )
 
 data class KelamUiState(
     val scriptText: String = "",
     val selectedSpeed: Float = 1.0f,
+    val selectedVoicePreset: VoiceStylePreset = VoiceStylePreset.default(),
     val availableTtsModels: List<ModelOption> = emptyList(),
     val selectedTtsModel: ModelOption? = null,
     val isLoadingTtsModels: Boolean = false,
@@ -119,17 +122,32 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
     val historyItems: StateFlow<List<HistoryEntity>> = historyDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val voicePresets: List<VoiceStylePreset> = VoiceStylePreset.entries
+
     val presets = listOf(
         DarkPsychPreset(
-            title = "Kekuatan Diam",
-            script = "Jangan pernah menjelaskan dirimu kepada orang yang sudah memutuskan untuk salah paham. Dalam psikologi gelap... keheningan adalah instrumen kendali yang paling tajam. Ketika kamu berhenti membela diri, mereka kehilangan akses atas emosimu... dan mulai mempertanyakan kesimpulan mereka sendiri."
+            title = "Sosmed · Akrab",
+            voicePreset = VoiceStylePreset.AKRAB,
+            script = "Pernah nggak sih kamu ngerasa udah ngomong baik-baik, tapi orang lain tetap salah tangkap? Sebenarnya, cara kita ngasih jeda sebelum menjawab itu jauh lebih berpengaruh dari panjangnya penjelasan. Coba deh mulai hari ini... dengerin dulu dua detik sebelum membalas."
         ),
         DarkPsychPreset(
-            title = "Efek Cermin",
-            script = "Manusia secara tidak sadar tertarik pada cerminan dirinya sendiri. Jika kamu ingin membaca dan mengarahkan percakapan tanpa perlawanan... samakan ritme napasmu, ulangi tiga kata kunci terakhir mereka dengan tenang, dan tahan jeda sebelum menjawab."
+            title = "Sosmed · Hangat",
+            voicePreset = VoiceStylePreset.HANGAT,
+            script = "Kalau hari ini langkahmu terasa lebih lambat dari orang lain... nggak apa-apa. Tidak semua proses harus terlihat ramai untuk tetap bermakna. Kadang, ketenangan yang sedang kamu jaga hari ini justru sedang menyiapkan versi dirimu yang jauh lebih kuat."
+        ),
+        DarkPsychPreset(
+            title = "Sosmed · Misterius",
+            voicePreset = VoiceStylePreset.MISTERIUS,
+            script = "Jangan pernah menjelaskan dirimu kepada orang yang sudah memutuskan untuk salah paham. Dalam psikologi gelap... keheningan adalah instrumen kendali yang paling tajam. Saat kamu berhenti membela diri, mereka kehilangan akses atas emosimu."
+        ),
+        DarkPsychPreset(
+            title = "Sosmed · Informatif",
+            voicePreset = VoiceStylePreset.INFORMATIF,
+            script = "Tahukah kamu kenapa otak manusia lebih mudah mengingat informasi dalam kelompok kecil? Dalam psikologi kognitif, teknik ini disebut chunking. Dengan memecah pesan menjadi tiga poin singkat, audiens akan jauh lebih fokus dan tidak cepat lelah menyimak."
         ),
         DarkPsychPreset(
             title = "Ilusi Pilihan",
+            voicePreset = VoiceStylePreset.ANALITIS,
             script = "Orang selalu menolak merasa dipaksa, tetapi mereka sangat mudah diarahkan saat merasa memegang kendali. Berikan dua opsi yang sama-sama menguntungkan posisimu... maka pikiran analitis mereka akan sibuk membandingkan, dan lupa menanyakan motif aslimu."
         )
     )
@@ -143,8 +161,18 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedSpeed = rounded) }
     }
 
+    fun selectVoicePreset(preset: VoiceStylePreset) {
+        _uiState.update { it.copy(selectedVoicePreset = preset, ttsError = null) }
+    }
+
     fun applyPreset(preset: DarkPsychPreset) {
-        _uiState.update { it.copy(scriptText = preset.script, ttsError = null) }
+        _uiState.update {
+            it.copy(
+                scriptText = preset.script,
+                selectedVoicePreset = preset.voicePreset,
+                ttsError = null
+            )
+        }
     }
 
     fun selectTtsModel(model: ModelOption) {
@@ -371,16 +399,17 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(ttsError = "Pilih model OpenRouter untuk Poles Gaya terlebih dahulu.") }
             return
         }
+        val voicePreset = _uiState.value.selectedVoicePreset
         viewModelScope.launch {
             _uiState.update { it.copy(isPolishingScript = true, ttsError = null) }
             runCatching {
-                openRouterClient.polishDarkPsychologyScript(current, model.id)
+                openRouterClient.polishDarkPsychologyScript(current, model.id, voicePreset)
             }.onSuccess { polished ->
                 _uiState.update {
                     it.copy(
                         scriptText = polished,
                         isPolishingScript = false,
-                        snackbarMessage = "Naskah berhasil dipoles menggunakan ${model.displayName}."
+                        snackbarMessage = "Naskah dipoles gaya ${voicePreset.label} via ${model.displayName}."
                     )
                 }
             }.onFailure { err ->
@@ -406,11 +435,12 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val speed = _uiState.value.selectedSpeed
+        val voicePreset = _uiState.value.selectedVoicePreset
 
         viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingTts = true, ttsError = null) }
             runCatching {
-                val ttsResult = geminiClient.synthesizeDarkPsychologyTts(text, model.id, speed)
+                val ttsResult = geminiClient.synthesizeDarkPsychologyTts(text, model.id, speed, voicePreset)
                 withContext(Dispatchers.Default) {
                     val cleanedPcm = PcmSpeedProcessor.cleanTtsPcmTail(
                         pcmBytes = ttsResult.pcmBytes,
@@ -453,7 +483,7 @@ class KelamViewModel(application: Application) : AndroidViewModel(application) {
                         contentText = text,
                         audioFilePath = mp3Path,
                         speed = speed,
-                        engineUsed = "${model.id} · Arka (${String.format("%.2fx", speed)})",
+                        engineUsed = "${model.id} · Arka · ${voicePreset.label} (${String.format("%.2fx", speed)})",
                         durationMs = durationMs
                     )
                 )

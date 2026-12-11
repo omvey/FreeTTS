@@ -1,6 +1,7 @@
 package com.example.data.network
 
 import android.util.Base64
+import com.example.data.VoiceStylePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -110,7 +111,8 @@ class GeminiApiClient {
     suspend fun synthesizeDarkPsychologyTts(
         text: String,
         modelId: String,
-        speed: Float
+        speed: Float,
+        voicePreset: VoiceStylePreset = VoiceStylePreset.default()
     ): TtsAudioResult = withContext(Dispatchers.IO) {
         val apiKey = ApiKeyConfig.geminiApiKey
         require(ApiKeyConfig.isGeminiConfigured) {
@@ -131,7 +133,7 @@ class GeminiApiClient {
         }
 
         val prompt =
-            "Read aloud in a calm, deep, authoritative early-30s Indonesian male close-mic dry studio voice, crisp articulation, slightly mysterious analytical tone, $paceDetail, confident downward inflections, subtle micro-pauses before key words, zero theatrical exaggeration: $cleanText"
+            "Read aloud in a ${voicePreset.geminiStyleDirective}, $paceDetail: $cleanText"
 
         val bodyJson = buildJsonObject {
             putJsonArray("contents") {

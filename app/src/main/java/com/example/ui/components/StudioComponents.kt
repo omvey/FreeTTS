@@ -549,11 +549,11 @@ fun SpeedSelectorBar(
 ) {
     val presets = listOf(0.75f, 0.85f, 1.0f, 1.15f, 1.30f)
     val speedMood = when {
-        selectedSpeed <= 0.80f -> "Lambat & Penuh Tekanan"
-        selectedSpeed < 0.95f -> "Tenang & Menghipnotis"
-        selectedSpeed <= 1.05f -> "Sedang-Cepat Analitis (Voice Design)"
-        selectedSpeed <= 1.20f -> "Tajam & Retensi Tinggi"
-        else -> "Cepat & Intens"
+        selectedSpeed <= 0.80f -> "Lambat & Penuh Penekanan"
+        selectedSpeed < 0.95f -> "Tenang & Mengalir"
+        selectedSpeed <= 1.05f -> "Alami · Standar Studio"
+        selectedSpeed <= 1.20f -> "Lugas & Retensi Tinggi"
+        else -> "Cepat & Dinamis"
     }
 
     Card(
@@ -659,6 +659,7 @@ fun WaveformPlayerCard(
     onSeekFraction: (Float) -> Unit,
     onExportMp3: () -> Unit,
     onShareMp3: () -> Unit,
+    voiceLabel: String = "Narator Arka",
     modifier: Modifier = Modifier
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -690,7 +691,7 @@ fun WaveformPlayerCard(
                         color = IvoryText
                     )
                     Text(
-                        text = "Format MP3 · 128 kbps · Narator Arka",
+                        text = "Format MP3 · 128 kbps · $voiceLabel",
                         style = MaterialTheme.typography.bodyMedium,
                         color = SlateText
                     )
